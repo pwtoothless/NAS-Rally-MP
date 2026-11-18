@@ -266,7 +266,9 @@
 				INFOPLIST_FILE = iosApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "NAS Rally";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
-				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "Add Rally Events to your Default Calendar";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
+				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take and Send Pictures";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -285,7 +287,7 @@
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -433,7 +435,9 @@
 				INFOPLIST_FILE = iosApp/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "NAS Rally";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
-				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "Add Rally Events to your Default Calendar";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
+				INFOPLIST_KEY_NSCalendarsUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
+				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take and Send Pictures";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -452,7 +456,7 @@
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};

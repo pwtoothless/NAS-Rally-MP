@@ -9,42 +9,149 @@ import Supabase
 struct ChatView: View {
     @Binding var person: PersonInfo
     @State private var availableRallies: [RallyRow] = []
+    @State private var selectedRallyID: UUID? = nil
+    @State private var isSidebarPresented: Bool = false
+    @State private var isLoading: Bool = false
     
-    struct RallyRow: Codable, Identifiable {
+    struct RallyRow: Codable, Identifiable, Hashable {
         let id: UUID
         let name: String
     }
     
     var body: some View {
-        NavigationStack {
-            List(availableRallies) { rally in
-                NavigationLink(destination: MessageThreadView(
-                    person: $person,
-                    viewModel: ChatViewModel(client: supabase, groupId: rally.id),
-                    groupName: rally.name
-                )) {
-                    HStack(spacing: 12) {
-                        CachedRallyLogoView(name: rally.name)
-                            .scaledToFit()
-                            .frame(width: 65, height: 65)
-                            .clipShape(Circle())
-                            .clipped()
-                        
-                        Text(rally.name)
-                            .font(.body)
-                            .fontWeight(.medium)
+        GeometryReader { geometry in
+            let isPortrait = geometry.size.height > geometry.size.width
+            let sidebarWidth: CGFloat = 320
+            
+            ZStack(alignment: .leading) {
+                if isPortrait {
+                    // MARK: - Portrait Mode
+                    VStack(spacing: 0) {
+                        if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }) {
+                            MessageThreadView(
+                                person: $person,
+                                viewModel: ChatViewModel(client: supabase, groupId: selectedRally.id),
+                                groupName: selectedRally.name,
+                                onChatsTap: {
+                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                        isSidebarPresented.toggle()
+                                    }
+                                }
+                            )
+                            .id(selectedRally.id)
+                        } else {
+                            // Top Bar Header for Empty State in Portrait
+                            HStack {
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                        isSidebarPresented.toggle()
+                                    }
+                                }) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "sidebar.left")
+                                            .font(.system(size: 14, weight: .semibold))
+                                        Text("Chats")
+                                            .font(.system(size: 14, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background {
+                                        Color.clear.glassEffectCompat(in: Capsule())
+                                    }
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                                }
+                                .padding(.leading, 16)
+                                .padding(.top, 12)
+                                
+                                Spacer()
+                            }
+                            
+                            ContentUnavailableView(
+                                "Select a Chat",
+                                systemImage: "bubble.left.and.bubble.right",
+                                description: Text("Tap 'Chats' in the top left to open conversations.")
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
-                    .padding(.vertical, 3)
+                    
+                    // Slide-Over Drawer in Portrait Mode
+                    if isSidebarPresented {
+                        // Dimmed Backdrop
+                        Color.black.opacity(0.35)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                    isSidebarPresented = false
+                                }
+                            }
+                            .transition(.opacity)
+                        
+                        // Slide-over Sidebar Panel
+                        ChatSidebarView(
+                            availableRallies: availableRallies,
+                            selectedRallyID: $selectedRallyID,
+                            isLoading: isLoading,
+                            themeColor: person.themeColor,
+                            onSelect: {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                    isSidebarPresented = false
+                                }
+                            }
+                        )
+                        .frame(width: min(sidebarWidth, geometry.size.width * 0.85))
+                        .shadow(color: .black.opacity(0.25), radius: 10, x: 5, y: 0)
+                        .transition(.move(edge: .leading))
+                        .zIndex(2)
+                    }
+                } else {
+                    // MARK: - Landscape / Desktop Double-Column Mode (Static Left Column)
+                    HStack(spacing: 0) {
+                        // Static Left Chat Column
+                        ChatSidebarView(
+                            availableRallies: availableRallies,
+                            selectedRallyID: $selectedRallyID,
+                            isLoading: isLoading,
+                            themeColor: person.themeColor
+                        )
+                        .frame(width: sidebarWidth)
+                        
+                        Divider()
+                        
+                        // Right Message Thread Column
+                        Group {
+                            if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }) {
+                                MessageThreadView(
+                                    person: $person,
+                                    viewModel: ChatViewModel(client: supabase, groupId: selectedRally.id),
+                                    groupName: selectedRally.name,
+                                    onChatsTap: nil
+                                )
+                                .id(selectedRally.id)
+                            } else {
+                                ContentUnavailableView(
+                                    "Select a Chat",
+                                    systemImage: "bubble.left.and.bubble.right",
+                                    description: Text("Choose a conversation from the left column to start messaging.")
+                                )
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                 }
             }
-            .navigationTitle("Messages")
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: isSidebarPresented)
             .task {
-                await fetchJoinedRallies()
+                await fetchJoinedRallies(isPortrait: isPortrait)
             }
         }
     }
     
-    private func fetchJoinedRallies() async {
+    private func fetchJoinedRallies(isPortrait: Bool) async {
+        isLoading = true
+        defer { isLoading = false }
         do {
             let rows: [RallyRow] = try await supabase.from("groups")
                 .select("id, name, group_members!inner(user_id)")
@@ -53,12 +160,110 @@ struct ChatView: View {
                 .value
             
             self.availableRallies = rows
+            
+            if selectedRallyID == nil, let first = rows.first {
+                selectedRallyID = first.id
+            }
+            
+            if selectedRallyID == nil && isPortrait {
+                isSidebarPresented = true
+            }
         } catch {
             print("Error loading joined groups: \(error)")
         }
     }
 }
 
+// MARK: - Left Chat Column View
+struct ChatSidebarView: View {
+    let availableRallies: [ChatView.RallyRow]
+    @Binding var selectedRallyID: UUID?
+    let isLoading: Bool
+    var themeColor: Color = .blue
+    var onSelect: (() -> Void)? = nil
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Sidebar Title Header
+            HStack {
+                Text("Messages")
+                    .font(.title2)
+                    .fontWeight(.bold)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            
+            Divider()
+            
+            if isLoading {
+                VStack {
+                    Spacer()
+                    ProgressView("Loading chats...")
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if availableRallies.isEmpty {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "bubble.left.and.bubble.right.slash")
+                        .font(.largeTitle)
+                        .foregroundColor(.secondary)
+                    Text("No active group chats found")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(availableRallies) { rally in
+                            let isSelected = selectedRallyID == rally.id
+                            Button(action: {
+                                selectedRallyID = rally.id
+                                onSelect?()
+                            }) {
+                                HStack(spacing: 14) {
+                                    CachedRallyLogoView(name: rally.name)
+                                        .scaledToFit()
+                                        .frame(width: 48, height: 48)
+                                        .clipShape(Circle())
+                                    
+                                    Text(rally.name)
+                                        .font(.system(size: 16, weight: isSelected ? .bold : .medium))
+                                        .foregroundColor(isSelected ? .primary : .primary.opacity(0.85))
+                                    
+                                    Spacer()
+                                    
+                                    if isSelected {
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundColor(themeColor)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(isSelected ? themeColor.opacity(0.12) : Color.clear)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 8)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+}
+
+// MARK: - Message Thread View
 struct MessageThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var person: PersonInfo
@@ -68,11 +273,13 @@ struct MessageThreadView: View {
     @State private var selectedProfile: PersonInfo? = nil
     @State private var selectedMessageForReceipts: Message? = nil
     let groupName: String
+    let onChatsTap: (() -> Void)?
     
-    init(person: Binding<PersonInfo>, viewModel: ChatViewModel, groupName: String) {
+    init(person: Binding<PersonInfo>, viewModel: ChatViewModel, groupName: String, onChatsTap: (() -> Void)? = nil) {
         self._person = person
         self._viewModel = StateObject(wrappedValue: viewModel)
         self.groupName = groupName
+        self.onChatsTap = onChatsTap
     }
     
     var body: some View {
@@ -194,24 +401,31 @@ struct MessageThreadView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
             .background {
-                Color.clear.glassEffectCompat(in:  RoundedRectangle(cornerRadius: 18, style: .continuous))
+                Color.clear.glassEffectCompat(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             
-            // Left: Glass Back Button
-            HStack {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 38, height: 38)
-                        .background {
-                            Color.clear.glassEffectCompat(in: Circle())
+            // Left: "Chats" Glass Button (shown in Portrait mode)
+            if let onChatsTap = onChatsTap {
+                HStack {
+                    Button(action: onChatsTap) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Chats")
+                                .font(.system(size: 14, weight: .semibold))
                         }
-                        .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background {
+                            Color.clear.glassEffectCompat(in: Capsule())
+                        }
+                        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                    }
+                    .padding(.leading, 16)
+                    
+                    Spacer()
                 }
-                .padding(.leading, 16)
-                
-                Spacer()
             }
         }
         .padding(.vertical, 8)
@@ -263,6 +477,7 @@ struct MessageThreadView: View {
     }
 }
 
+// MARK: - Message Bubble View
 struct MessageBubble: View {
     let message: Message
     let isCurrentUser: Bool
@@ -288,7 +503,6 @@ struct MessageBubble: View {
             if isCurrentUser {
                 Spacer(minLength: 30)
             } else {
-                // Profile Picture & First Name underneath ONLY for other users
                 Button(action: onAvatarTap) {
                     VStack(spacing: 2) {
                         CachedProfileImageView(userID: message.senderId)
@@ -304,7 +518,6 @@ struct MessageBubble: View {
                 .buttonStyle(.plain)
             }
             
-            // Content bubble & Read Receipt indicator
             VStack(alignment: isCurrentUser ? .trailing : .leading, spacing: 4) {
                 Text(message.content)
                     .font(.body)
@@ -341,6 +554,7 @@ struct MessageBubble: View {
     }
 }
 
+// MARK: - Read Receipts Sheet
 struct ReadReceiptsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let message: Message

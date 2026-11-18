@@ -2,18 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>SERVICE_KEY</key>
-	<string>$(SERVICE_KEY)</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict/>
-	<key>NSCalendarsUsageDescription</key>
-	<string>NAS Rally needs permission to add rally events to your calendar.</string>
-	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>NAS Rally needs permission to add rally events to your calendar.</string>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>NAS Rally needs permission to add rally events to your calendar.</string>
+	<key>SERVICE_KEY</key>
+	<string>$(SERVICE_KEY)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
