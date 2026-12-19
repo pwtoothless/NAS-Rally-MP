@@ -48,7 +48,7 @@ struct HomeView: View {
                             .frame(width: 100, height: 100)
                     }
                     
-                    Text("Hi, " + person.name)
+                    Text("Hi, " + person.name.replacingOccurrences(of: "\"", with: ""))
                         .padding()
                         .font(.headline)
                 }
@@ -69,9 +69,14 @@ struct HomeView: View {
                                     endPoint: .bottomTrailing
                                 )
                             )
-                        Text("Notification Summary")
-                            .font(.headline)
-                            .bold()
+                        VStack {
+                            Text("AI Notification Summary - Beta")
+                                .font(.headline)
+                                .bold()
+                            Text("This is AI and it may make mistakes")
+                                .italic()
+                                .font(.footnote)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 24)
