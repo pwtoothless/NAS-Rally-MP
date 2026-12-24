@@ -5,6 +5,7 @@
 
 import SwiftUI
 import Supabase
+import UIKit
 
 struct DatabaseRally: Codable, Identifiable {
     let id: UUID
@@ -19,9 +20,10 @@ struct DatabaseRally: Codable, Identifiable {
 struct RalliesView: View {
     @Binding var person: PersonInfo
     @State private var allRallies: [DatabaseRally] = []
+    @State private var pendingRequestIds: Set<UUID> = []
     @State private var isLoading = false
     @State private var selectedRally: DatabaseRally? = nil
-    
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -50,26 +52,27 @@ struct RalliesView: View {
                                     .frame(width: 50, height: 50)
                                     .clipShape(Circle())
                                     .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
-                                
+
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(rally.name)
                                         .font(.headline)
                                         .foregroundColor(.primary)
-                                    
+
                                     let isJoined = person.rallieNames.contains(rally.name)
+                                    let isPending = pendingRequestIds.contains(rally.id)
                                     HStack(spacing: 4) {
                                         Text("Join Status:")
                                             .font(.subheadline)
                                             .foregroundColor(.secondary)
-                                        Text(isJoined ? "Joined" : "Not Joined")
+                                        Text(isJoined ? "Joined" : (isPending ? "Pending Approval" : "Not Joined"))
                                             .font(.subheadline)
                                             .bold()
-                                            .foregroundColor(isJoined ? .green : .red)
+                                            .foregroundColor(isJoined ? .green : (isPending ? person.themeColor : .red))
                                     }
                                 }
-                                
+
                                 Spacer()
-                                
+
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
@@ -88,11 +91,18 @@ struct RalliesView: View {
                 await fetchAllRallies()
             }
             .sheet(item: $selectedRally) { rally in
-                RallyUserDetailSheet(rally: rally, person: $person)
+                RallyUserDetailSheet(
+                    rally: rally,
+                    person: $person,
+                    isPending: pendingRequestIds.contains(rally.id),
+                    onRequestSent: {
+                        pendingRequestIds.insert(rally.id)
+                    }
+                )
             }
         }
     }
-    
+
     private func fetchAllRallies() async {
         guard !person.isTestUser else { return }
 
@@ -103,6 +113,7 @@ struct RalliesView: View {
                 .execute()
                 .value
             self.allRallies = rows
+            self.pendingRequestIds = await fetchPendingRallyRequestIds(for: person.id)
         } catch {
             print("Error loading rallies: \(error)")
         }
@@ -114,18 +125,21 @@ struct RallyUserDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let rally: DatabaseRally
     @Binding var person: PersonInfo
-    
+    var isPending: Bool = false
+    var onRequestSent: () -> Void = {}
+
     @State private var attendeeCount = 0
     @State private var isLoadingCount = false
     @State private var isSendingRequest = false
     @State private var showToast = false
     @State private var toastMessage = ""
+    @State private var calendarAlertMessage: String? = nil
+    @State private var showCalendarSettingsOption = false
 
     var isJoined: Bool {
         person.rallieNames.contains(rally.name)
     }
 
-    
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -136,18 +150,18 @@ struct RallyUserDetailSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.2), lineWidth: 1))
                         .shadow(radius: 4)
-                    
+
                     Spacer()
-                    
+
                     Text(rally.name)
                         .font(.title2)
                         .bold()
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 10)
-                    
+
                     Spacer()
-                    
+
                     VStack(alignment: .center, spacing: 4) {
                         if isLoadingCount {
                             ProgressView()
@@ -157,7 +171,7 @@ struct RallyUserDetailSheet: View {
                                 .font(.title3)
                                 .bold()
                                 .foregroundColor(person.themeColor)
-                            
+
                             Text("Attending")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -169,9 +183,9 @@ struct RallyUserDetailSheet: View {
                 .padding(.horizontal)
                 .padding(.vertical, 20)
                 .background(Color.primary.opacity(0.02))
-                
+
                 Divider()
-                
+
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
@@ -180,16 +194,19 @@ struct RallyUserDetailSheet: View {
                             Text(rally.event_start.map { "\($0) — \(rally.event_end ?? "")" } ?? "Event Schedule")
                                 .font(.subheadline)
                                 .fontWeight(.medium)
-                            
+
                             Spacer()
-                            
+
                             Button(action: {
                                 CalendarManager.shared.addEventToCalendar(
                                     title: rally.name,
                                     description: rally.description ?? "",
                                     startDateStr: rally.event_start,
                                     endDateStr: rally.event_end
-                                )
+                                ) { success, message in
+                                    showCalendarSettingsOption = !success && message.contains("Settings")
+                                    calendarAlertMessage = message
+                                }
                             }) {
                                 Label("Add", systemImage: "calendar.badge.plus")
                                     .font(.caption)
@@ -202,7 +219,7 @@ struct RallyUserDetailSheet: View {
                             }
                         }
                         .padding(.top, 12)
-                        
+
                         if let cost = rally.event_cost {
                             HStack {
                                 Image(systemName: "dollarsign.circle.fill")
@@ -212,11 +229,11 @@ struct RallyUserDetailSheet: View {
                                     .fontWeight(.medium)
                             }
                         }
-                        
+
                         Text("About the Rally")
                             .font(.headline)
                             .padding(.top, 8)
-                        
+
                         Text(rally.description ?? "Welcome to the \(rally.name) rally! Join us for a thrilling experience filled with automotive adventure, scenic routes, and camaraderie with fellow car enthusiasts. Detailed maps and schedules will be provided upon approval.")
                             .font(.body)
                             .foregroundColor(.secondary)
@@ -224,9 +241,9 @@ struct RallyUserDetailSheet: View {
                     }
                     .padding(.horizontal)
                 }
-                
+
                 Spacer()
-                
+
                 Button(action: {
                     sendJoinRequest()
                 }) {
@@ -236,17 +253,17 @@ struct RallyUserDetailSheet: View {
                                 .progressViewStyle(CircularProgressViewStyle(tint: .white))
                                 .padding(.trailing, 8)
                         }
-                        Text(isJoined ? "Already Joined" : (isSendingRequest ? "Sending Request..." : "Join Event"))
+                        Text(isJoined ? "Already Joined" : (isPending ? "Pending Approval" : (isSendingRequest ? "Sending Request..." : "Join Event")))
                             .bold()
                             .foregroundColor(.white)
                     }
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(isJoined ? Color.gray : person.themeColor)
+                    .background((isJoined || isPending) ? Color.gray : person.themeColor)
                     .cornerRadius(12)
-                    .shadow(color: isJoined ? Color.clear : person.themeColor.opacity(0.3), radius: 8, x: 0, y: 4)
+                    .shadow(color: (isJoined || isPending) ? Color.clear : person.themeColor.opacity(0.3), radius: 8, x: 0, y: 4)
                 }
-                .disabled(isSendingRequest)
+                .disabled(isJoined || isPending || isSendingRequest)
                 .padding(.horizontal)
                 .padding(.bottom, 24)
             }
@@ -274,18 +291,31 @@ struct RallyUserDetailSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(person.themeColor.opacity(0.3), lineWidth: 1))
                         .padding()
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        
+
                         Spacer()
                     }
                     .animation(.spring(), value: showToast)
                 }
+            }
+            .alert("Calendar", isPresented: Binding(
+                get: { calendarAlertMessage != nil },
+                set: { if !$0 { calendarAlertMessage = nil } }
+            )) {
+                if showCalendarSettingsOption, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Button("Open Settings") {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(calendarAlertMessage ?? "")
             }
             .task {
                 await fetchAttendeeCount()
             }
         }
     }
-    
+
     private func fetchAttendeeCount() async {
         isLoadingCount = true
         do {
@@ -293,34 +323,35 @@ struct RallyUserDetailSheet: View {
                 .select("user_id", head: true, count: .exact)
                 .eq("rally_id", value: rally.id.uuidString)
                 .execute()
-            
+
             self.attendeeCount = countResponse.count ?? 0
         } catch {
             print("Error loading attendee count: \(error)")
         }
         isLoadingCount = false
     }
-    
+
     private func sendJoinRequest() {
         isSendingRequest = true
-        
+
         Task {
             do {
                 struct RallyRequestInsert: Encodable {
                     let user_id: UUID
                     let rally_id: UUID
                 }
-                
+
                 let newRequest = RallyRequestInsert(user_id: person.id, rally_id: rally.id)
-                
+
                 try await supabase.from("rally_requests")
                     .insert(newRequest)
                     .execute()
-                
+
+                onRequestSent()
                 toastMessage = "Join request sent to Admin!"
                 showToast = true
-                
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
                 showToast = false
                 dismiss()
             } catch {

@@ -49,12 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.nasrally.nasrally.CalendarManager
-import com.nasrally.nasrally.RallyCalendarEvent
 import com.nasrally.nasrally.DatabaseRally
 import com.nasrally.nasrally.PersonInfo
-import com.nasrally.nasrally.RallyParticipantRow
+import com.nasrally.nasrally.RallyCalendarEvent
 import com.nasrally.nasrally.RallyRequestInsert
-import com.nasrally.nasrally.getRallyImageURL
+import com.nasrally.nasrally.fetchPendingRallyRequestIds
+import com.nasrally.nasrally.fetchRallyAttendeeCount
 import com.nasrally.nasrally.supabase
 import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.delay
@@ -68,6 +68,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun RalliesView(person: PersonInfo) {
     var allRallies by remember { mutableStateOf<List<DatabaseRally>>(emptyList()) }
+    var pendingRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoading by remember { mutableStateOf(false) }
     var selectedRally by remember { mutableStateOf<DatabaseRally?>(null) }
 
@@ -78,6 +79,7 @@ fun RalliesView(person: PersonInfo) {
                 allRallies = supabase.from("rallies")
                     .select()
                     .decodeList<DatabaseRally>()
+                pendingRequestIds = fetchPendingRallyRequestIds(person.id)
             } catch (e: Exception) {
                 println("Error loading rallies: ${e.message}")
             } finally {
@@ -134,6 +136,7 @@ fun RalliesView(person: PersonInfo) {
                 }
                 items(allRallies) { rally ->
                     val isJoined = person.rallieNames.contains(rally.name)
+                    val isPending = pendingRequestIds.contains(rally.id)
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -180,10 +183,18 @@ fun RalliesView(person: PersonInfo) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = if (isJoined) "Joined" else "Not Joined",
+                                        text = when {
+                                            isJoined -> "Joined"
+                                            isPending -> "Pending Approval"
+                                            else -> "Not Joined"
+                                        },
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isJoined) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                                        color = when {
+                                            isJoined -> Color(0xFF2E7D32)
+                                            isPending -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.error
+                                        }
                                     )
                                 }
                             }
@@ -203,6 +214,8 @@ fun RalliesView(person: PersonInfo) {
             RallyUserDetailDialog(
                 rally = rally,
                 person = person,
+                isPending = pendingRequestIds.contains(rally.id),
+                onRequestSent = { pendingRequestIds = pendingRequestIds + rally.id },
                 onDismiss = { selectedRally = null }
             )
         }
@@ -213,6 +226,8 @@ fun RalliesView(person: PersonInfo) {
 fun RallyUserDetailDialog(
     rally: DatabaseRally,
     person: PersonInfo,
+    isPending: Boolean = false,
+    onRequestSent: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var attendeeCount by remember { mutableStateOf(0) }
@@ -224,18 +239,8 @@ fun RallyUserDetailDialog(
 
     LaunchedEffect(rally.id) {
         isLoadingCount = true
-        try {
-            val participants = supabase.from("rally_participants")
-                .select {
-                    filter { eq("rally_id", rally.id) }
-                }
-                .decodeList<RallyParticipantRow>()
-            attendeeCount = participants.size
-        } catch (e: Exception) {
-            println("Error fetching attendee count: ${e.message}")
-        } finally {
-            isLoadingCount = false
-        }
+        attendeeCount = fetchRallyAttendeeCount(rally.id)
+        isLoadingCount = false
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -417,6 +422,7 @@ fun RallyUserDetailDialog(
                                 try {
                                     val request = RallyRequestInsert(userId = person.id, rallyId = rally.id)
                                     supabase.from("rally_requests").insert(request)
+                                    onRequestSent()
                                     toastMessage = "Join request sent to Admin!"
                                     delay(1500)
                                     onDismiss()
@@ -427,7 +433,7 @@ fun RallyUserDetailDialog(
                                 }
                             }
                         },
-                        enabled = !isJoined && !isSending
+                        enabled = !isJoined && !isPending && !isSending
                     ) {
                         if (isSending) {
                             CircularProgressIndicator(
@@ -436,7 +442,13 @@ fun RallyUserDetailDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
-                        Text(if (isJoined) "Already Joined" else "Join Event")
+                        Text(
+                            when {
+                                isJoined -> "Already Joined"
+                                isPending -> "Pending Approval"
+                                else -> "Join Event"
+                            }
+                        )
                     }
                 }
             }

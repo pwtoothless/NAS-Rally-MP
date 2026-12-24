@@ -10,14 +10,16 @@ class ChatViewModel: ObservableObject {
     @Published var profilesMap: [UUID: PersonInfo] = [:]
     @Published var readReceipts: [UUID: [ReadReceipt]] = [:]
     @Published var isLoading = false
+    @Published var canLoadMore = true
     
     private let client: SupabaseClient
     let groupId: UUID
     private let pageSize = 50
     private var currentPage = 0
-    private var canLoadMore = true
     private var channel: RealtimeChannelV2?
     private var readChannel: RealtimeChannelV2?
+    private var messageStreamTask: Task<Void, Never>?
+    private var receiptStreamTask: Task<Void, Never>?
     private var cacheKey: String { "chat_messages_\(groupId.uuidString)" }
     
     private let decoder: JSONDecoder = {
@@ -39,6 +41,19 @@ class ChatViewModel: ObservableObject {
         setupRealtimeSubscription()
         Task {
             await loadGroupMembers()
+        }
+    }
+
+    func unsubscribe() {
+        messageStreamTask?.cancel()
+        receiptStreamTask?.cancel()
+        let msgChan = channel
+        let rdChan = readChannel
+        channel = nil
+        readChannel = nil
+        Task {
+            if let msgChan { await msgChan.unsubscribe() }
+            if let rdChan { await rdChan.unsubscribe() }
         }
     }
     
@@ -125,8 +140,9 @@ class ChatViewModel: ObservableObject {
             filter: .eq("group_id", value: groupId.uuidString)
         )
         
-        Task {
+        messageStreamTask = Task {
             for await action in subscription {
+                if Task.isCancelled { break }
                 do {
                     let newMessage = try action.decodeRecord(as: Message.self, decoder: self.decoder)
                     await MainActor.run {
@@ -149,11 +165,13 @@ class ChatViewModel: ObservableObject {
             table: "read_receipts"
         )
         
-        Task {
+        receiptStreamTask = Task {
             for await action in readSubscription {
+                if Task.isCancelled { break }
                 do {
                     let receipt = try action.decodeRecord(as: ReadReceipt.self, decoder: self.decoder)
                     await MainActor.run {
+                        guard self.messages.contains(where: { $0.id == receipt.messageId }) else { return }
                         var list = self.readReceipts[receipt.messageId] ?? []
                         if !list.contains(where: { $0.userId == receipt.userId }) {
                             list.append(receipt)
@@ -277,7 +295,10 @@ class ChatViewModel: ObservableObject {
         }
     }
     
-    func sendMessage(_ content: String, senderId: UUID) async {
+    func sendMessage(_ content: String, senderId: UUID) async -> String? {
+        if ProfanityFilter.containsObjectionableContent(content) {
+            return "Message contains objectionable content and cannot be posted."
+        }
         let now = Date()
         let newMessage = Message(
             id: UUID(),
@@ -315,12 +336,17 @@ class ChatViewModel: ObservableObject {
             try await client.from("read_receipts")
                 .upsert(ReadReceiptInsertRow(message_id: newMessage.id, user_id: senderId, read_at: now))
                 .execute()
+            return nil
         } catch {
             print("Insert Error: \(error)")
             await MainActor.run {
                 self.messages.removeAll(where: { $0.id == newMessage.id })
                 self.saveCachedMessages()
             }
+            if error.localizedDescription.localizedCaseInsensitiveContains("objectionable") {
+                return "Message contains objectionable content and cannot be posted."
+            }
+            return "Failed to send message. Please try again."
         }
     }
 }

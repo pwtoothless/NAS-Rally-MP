@@ -17,6 +17,7 @@ import kotlinx.serialization.Serializable
  * @property instaHandle Instagram handle.
  * @property carModel Vehicle description / car model.
  * @property phoneNumber Contact phone number.
+ * @property aiSummariesEnabled Whether the user has enabled AI summaries via OpenRouter.
  */
 @Serializable
 data class PersonInfo(
@@ -30,7 +31,8 @@ data class PersonInfo(
     val tos: Boolean = false,
     @SerialName("insta_handle") val instaHandle: String = "",
     @SerialName("car_model") val carModel: String = "",
-    @SerialName("phone_number") val phoneNumber: String = ""
+    @SerialName("phone_number") val phoneNumber: String = "",
+    @SerialName("ai_summaries_enabled") val aiSummariesEnabled: Boolean = true
 ) {
     companion object {
         const val TEST_USER_ID = "54455354-5553-4552-0000-000000000001"
@@ -64,7 +66,8 @@ data class SupabasePersonRow(
     val tos: Boolean? = null,
     @SerialName("insta_handle") val instaHandle: String? = null,
     @SerialName("car_model") val carModel: String? = null,
-    @SerialName("phone_number") val phoneNumber: String? = null
+    @SerialName("phone_number") val phoneNumber: String? = null,
+    @SerialName("ai_summaries_enabled") val aiSummariesEnabled: Boolean? = null
 ) {
     /**
      * Converts a database row [SupabasePersonRow] into application domain model [PersonInfo].
@@ -80,7 +83,8 @@ data class SupabasePersonRow(
         tos = tos ?: false,
         instaHandle = instaHandle ?: "",
         carModel = carModel ?: "",
-        phoneNumber = phoneNumber ?: ""
+        phoneNumber = phoneNumber ?: "",
+        aiSummariesEnabled = aiSummariesEnabled ?: true
     )
 }
 
@@ -167,12 +171,14 @@ data class SignedWaiverRow(
 )
 
 /**
- * Insertion payload for signing a waiver.
+ * Insertion payload for signing a waiver with electronic audit metadata.
  */
 @Serializable
 data class SignedWaiverInsertRow(
     @SerialName("user_id") val userId: String,
-    @SerialName("waiver_id") val waiverId: String
+    @SerialName("waiver_id") val waiverId: String,
+    @SerialName("signed_name") val signedName: String,
+    @SerialName("signed_at") val signedAt: String
 )
 
 /**
@@ -239,15 +245,67 @@ data class WaiverInsertRow(
 )
 
 /**
- * Administrative sensitive user information (e.g., payment details).
+ * User-generated content moderation: blocked user record.
  */
 @Serializable
-data class SensitiveInfoRow(
+data class BlockedUserRow(
     val id: String,
-    val ccn: Long = 0,
-    val cvv: Int = 0,
-    val exp: String = "",
-    val name: String = ""
+    @SerialName("blocker_id") val blockerId: String,
+    @SerialName("blocked_id") val blockedId: String,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+/**
+ * Insertion payload for blocking another user.
+ */
+@Serializable
+data class BlockedUserInsertRow(
+    @SerialName("blocker_id") val blockerId: String,
+    @SerialName("blocked_id") val blockedId: String
+)
+
+/**
+ * Standard moderation report categories.
+ */
+enum class ReportReason(val label: String) {
+    HARASSMENT("Harassment or Abuse"),
+    HATE_SPEECH("Hate Speech or Discrimination"),
+    INAPPROPRIATE_CONTENT("Inappropriate or Explicit Content"),
+    SPAM("Spam or Scam"),
+    OTHER("Other")
+}
+
+/**
+ * Insertion payload for reporting a message or user.
+ */
+@Serializable
+data class ReportInsertRow(
+    @SerialName("reporter_id") val reporterId: String,
+    @SerialName("reported_user_id") val reportedUserId: String,
+    @SerialName("message_id") val messageId: String? = null,
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("message_excerpt") val messageExcerpt: String? = null,
+    val reason: String,
+    val details: String? = null
+)
+
+/**
+ * Moderation report record fetched from Supabase `reports` table.
+ */
+@Serializable
+data class ReportRow(
+    val id: String,
+    @SerialName("reporter_id") val reporterId: String? = null,
+    @SerialName("reported_user_id") val reportedUserId: String,
+    @SerialName("message_id") val messageId: String? = null,
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("message_excerpt") val messageExcerpt: String? = null,
+    val reason: String,
+    val details: String? = null,
+    val status: String = "pending",
+    @SerialName("reviewed_by") val reviewedBy: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("resolved_at") val resolvedAt: String? = null
 )
 
 /**

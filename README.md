@@ -46,6 +46,9 @@ NASRally-Universal/
 
 For a complete file-by-file symbol catalog, see [Contributions.md](Contributions.md). For implementation specifics and troubleshooting notes, see [debug_docs.md](debug_docs.md). For library versions and SDK configuration, see [dependencies.md](dependencies.md).
 
+### Current Progress
+[![PathToShip Certified: 91/100](https://pathtoship.com/api/badge/certified/ecf6b7a1-a544-4e26-a67e-1c4fff14ecb4?variant=seal)](https://pathtoship.com/certified/ecf6b7a1-a544-4e26-a67e-1c4fff14ecb4)
+
 ---
 
 ## Backend Overview (Supabase)

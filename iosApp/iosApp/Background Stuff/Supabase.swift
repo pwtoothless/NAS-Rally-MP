@@ -32,15 +32,44 @@ func logout() async {
 
 func deleteUserAccount(userId: UUID) async {
     guard userId != PersonInfo.testUserID else { return }
+    let upperId = userId.uuidString.uppercased()
+
+    _ = try? await supabase.storage.from("Profile Pictures").remove(paths: ["\(upperId)/images/profile.jpg"])
+    _ = try? await supabase.storage.from("User-IDs").remove(paths: ["\(upperId)/userid.png"])
+
     do {
         try await supabase.rpc("delete_user_account", params: ["target_user_id": userId.uuidString]).execute()
     } catch {
         print("RPC delete_user_account failed: \(error), attempting fallback profile update...")
+        struct ScrubRow: Encodable {
+            let privilege_level: String
+            let name: String
+            let bio: String
+            let insta_handle: String
+            let car_model: String
+            let phone_number: String
+            let tos: Bool
+        }
         _ = try? await supabase.from("profiles")
-            .update(["privligeLevel": "Removed"])
+            .update(ScrubRow(
+                privilege_level: "Removed",
+                name: "Deleted User",
+                bio: "",
+                insta_handle: "",
+                car_model: "",
+                phone_number: "",
+                tos: false
+            ))
             .eq("id", value: userId.uuidString)
             .execute()
     }
+
+    invalidateCachedProfileImage(for: userId)
+    CacheManager.shared.removeData(forKey: "id_\(upperId).png")
+    if let bundleId = Bundle.main.bundleIdentifier {
+        UserDefaults.standard.removePersistentDomain(forName: bundleId)
+    }
+    try? await supabase.auth.signOut()
 }
 
 nonisolated private struct SupabasePersonRow: Codable {
@@ -53,6 +82,7 @@ nonisolated private struct SupabasePersonRow: Codable {
     var instaHandle: String?
     var carModel: String?
     var phoneNumber: String?
+    var aiSummariesEnabled: Bool?
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -64,6 +94,7 @@ nonisolated private struct SupabasePersonRow: Codable {
         case instaHandle = "insta_handle"
         case carModel = "car_model"
         case phoneNumber = "phone_number"
+        case aiSummariesEnabled = "ai_summaries_enabled"
     }
     
     func toPersonInfo(ralliesJoined: Int = 0, rallieNames: [String] = []) -> PersonInfo {
@@ -78,7 +109,8 @@ nonisolated private struct SupabasePersonRow: Codable {
             tos: tos ?? false,
             instaHandle: instaHandle ?? "",
             carModel: carModel ?? "",
-            phoneNumber: phoneNumber ?? ""
+            phoneNumber: phoneNumber ?? "",
+            aiSummariesEnabled: aiSummariesEnabled ?? true
         )
     }
 }
@@ -168,30 +200,43 @@ enum AuthResult {
 
 func login(Email: String, Password: String) async -> AuthResult {
     do {
-        let session = try await supabase.auth.signIn(email: Email, password: Password)
-        let nameMeta = session.user.userMetadata["name"]?.value as? String ?? Email
+        let session = try await supabase.auth.signIn(email: Email.trimmingCharacters(in: .whitespacesAndNewlines), password: Password)
+        let nameMeta = session.user.userMetadata["name"]?.value as? String ?? Email.trimmingCharacters(in: .whitespacesAndNewlines)
         let personInfo = try await loadPersonInfoOrCreateDefault(
             userID: session.user.id,
             name: nameMeta
         )
+        if personInfo.privligeLevel == "Removed" || personInfo.privligeLevel == "Suspended" {
+            try? await supabase.auth.signOut()
+            return .failure("This account has been suspended or removed. Contact \(LegalLinks.supportEmail) for assistance.")
+        }
         return .success(personInfo)
     } catch {
         print("Login failed: \(error)")
-        return .failure(authErrorMessage(for: error, fallback: "Login failed. Please try again."))
+        return .failure(authErrorMessage(for: error, fallback: "Login failed. Please check your credentials."))
     }
 }
 
 func signup(Name: String, Email: String, Password: String) async -> AuthResult {
+    if ProfanityFilter.containsObjectionableContent(Name) {
+        return .failure("Display name contains objectionable content.")
+    }
     do {
+        let cleanName = Name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEmail = Email.trimmingCharacters(in: .whitespacesAndNewlines)
         let authResponse = try await supabase.auth.signUp(
-            email: Email,
+            email: cleanEmail,
             password: Password,
-            data: ["name": AnyJSON.string(Name)]
+            data: ["name": AnyJSON.string(cleanName)]
         )
-        
+
+        guard authResponse.session != nil else {
+            return .failure("Account created. Please check your email to confirm your account before logging in.")
+        }
+
         let newPerson = NewSupabasePersonRow(
             id: authResponse.user.id,
-            name: Name,
+            name: cleanName,
             theme: "Auto",
             bio: "",
             privligeLevel: "User",
@@ -290,6 +335,16 @@ private func authErrorMessage(for error: any Error, fallback: String) -> String 
 
 func updateProfile(person: PersonInfo) async throws {
     guard !person.isTestUser else { return }
+    if ProfanityFilter.containsObjectionableContent(person.name) ||
+        ProfanityFilter.containsObjectionableContent(person.bio) ||
+        ProfanityFilter.containsObjectionableContent(person.instaHandle) ||
+        ProfanityFilter.containsObjectionableContent(person.carModel) {
+        throw NSError(
+            domain: "ProfanityFilter",
+            code: 400,
+            userInfo: [NSLocalizedDescriptionKey: "Profile text contains objectionable content and cannot be saved."]
+        )
+    }
 
     let updateData = SupabaseProfileUpdateRow(
         name: person.name,
@@ -303,6 +358,68 @@ func updateProfile(person: PersonInfo) async throws {
         .update(updateData)
         .eq("id", value: person.id.uuidString)
         .execute()
+}
+
+func updateAISummariesEnabled(personID: UUID, enabled: Bool) async {
+    guard personID != PersonInfo.testUserID else { return }
+    struct AISummaryToggleRow: Encodable {
+        let ai_summaries_enabled: Bool
+    }
+    _ = try? await supabase.from("profiles")
+        .update(AISummaryToggleRow(ai_summaries_enabled: enabled))
+        .eq("id", value: personID.uuidString)
+        .execute()
+}
+
+func uploadProfileImage(for userID: UUID, data: Data) async throws {
+    guard userID != PersonInfo.testUserID else { return }
+    let path = "\(userID.uuidString.uppercased())/images/profile.jpg"
+    try await supabase.storage
+        .from("Profile Pictures")
+        .upload(
+            path,
+            data: data,
+            options: FileOptions(contentType: "image/jpeg", upsert: true)
+        )
+    invalidateCachedProfileImage(for: userID)
+}
+
+func changePassword(newPassword: String) async -> String? {
+    do {
+        try await supabase.auth.update(user: UserAttributes(password: newPassword))
+        return nil
+    } catch {
+        return authErrorMessage(for: error, fallback: "Failed to update password.")
+    }
+}
+
+func adminResetUserPassword(targetUserId: UUID) async -> Result<String, Error> {
+    do {
+        let session = try await supabase.auth.session
+        guard let url = URL(string: "https://api-nas-rally.mayflower-paradise.us/functions/v1/admin-reset-password") else {
+            return .failure(URLError(.badURL))
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["target_user_id": targetUserId.uuidString])
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        struct ResetResp: Decodable {
+            let temporary_password: String?
+            let error: String?
+        }
+        let parsed = try? JSONDecoder().decode(ResetResp.self, from: data)
+        if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let tempPw = parsed?.temporary_password {
+            return .success(tempPw)
+        }
+        let msg = parsed?.error ?? "Failed to reset user password."
+        return .failure(NSError(domain: "AdminReset", code: 1, userInfo: [NSLocalizedDescriptionKey: msg]))
+    } catch {
+        return .failure(error)
+    }
 }
 
 func getProfileImageURL(for userID: UUID) throws -> URL {
@@ -357,23 +474,29 @@ func getCachedRallyLogoData(for name: String) async -> Data? {
 
 func getCachedProfileImageData(for userID: UUID) async -> Data? {
     let key = "profile_\(userID.uuidString.uppercased()).jpg"
-    if let cached = CacheManager.shared.getData(forKey: key), !cached.isEmpty {
+    let oneDaySeconds: TimeInterval = 24 * 60 * 60
+    if let ts = CacheManager.shared.getTimestamp(forKey: key),
+       Date().timeIntervalSince(ts) < oneDaySeconds,
+       let cached = CacheManager.shared.getData(forKey: key), !cached.isEmpty {
         return cached
     }
 
-    guard let url = try? getProfileImageURL(for: userID) else { return nil }
+    guard let url = try? getProfileImageURL(for: userID) else {
+        return CacheManager.shared.getData(forKey: key)
+    }
 
     do {
         let (data, response) = try await URLSession.shared.data(from: url)
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200, !data.isEmpty {
             CacheManager.shared.saveData(data, forKey: key)
+            CacheManager.shared.saveTimestamp(Date(), forKey: key)
             return data
         }
     } catch {
         print("Error fetching profile image for \(userID): \(error)")
     }
 
-    return nil
+    return CacheManager.shared.getData(forKey: key)
 }
 
 func invalidateCachedProfileImage(for userID: UUID) {
@@ -451,6 +574,126 @@ func fetchUserWaivers(for userID: UUID) async throws -> UserWaiversResult {
     let signed = allWaivers.filter { signedSet.contains($0.id) }
     
     return UserWaiversResult(pending: pending, signed: signed)
+}
+
+// MARK: - Rally Pending Requests & UGC Moderation Helpers
+
+func fetchPendingRallyRequestIds(for userID: UUID) async -> Set<UUID> {
+    guard userID != PersonInfo.testUserID else { return [] }
+    struct ReqIdRow: Decodable {
+        let rally_id: UUID
+    }
+    let rows: [ReqIdRow] = (try? await supabase.from("rally_requests")
+        .select("rally_id")
+        .eq("user_id", value: userID.uuidString)
+        .execute()
+        .value) ?? []
+    return Set(rows.map { $0.rally_id })
+}
+
+func fetchBlockedUserIds(for userID: UUID) async -> Set<UUID> {
+    guard userID != PersonInfo.testUserID else { return [] }
+    let rows: [BlockedUserRow] = (try? await supabase.from("blocked_users")
+        .select()
+        .eq("blocker_id", value: userID.uuidString)
+        .execute()
+        .value) ?? []
+    return Set(rows.map { $0.blockedId })
+}
+
+func fetchBlockedProfiles(for userID: UUID) async -> [PersonInfo] {
+    let ids = Array(await fetchBlockedUserIds(for: userID))
+    guard !ids.isEmpty else { return [] }
+    let rows: [SupabasePersonRow] = (try? await supabase.from("profiles")
+        .select()
+        .in("id", values: ids.map { $0.uuidString })
+        .execute()
+        .value) ?? []
+    return rows.map { $0.toPersonInfo() }
+}
+
+func blockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
+    guard blockerId != PersonInfo.testUserID else { return false }
+    do {
+        try await supabase.from("blocked_users")
+            .upsert(BlockedUserInsertRow(blocker_id: blockerId, blocked_id: blockedId))
+            .execute()
+        return true
+    } catch {
+        print("Error blocking user: \(error)")
+        return false
+    }
+}
+
+func unblockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
+    guard blockerId != PersonInfo.testUserID else { return false }
+    do {
+        try await supabase.from("blocked_users")
+            .delete()
+            .eq("blocker_id", value: blockerId.uuidString)
+            .eq("blocked_id", value: blockedId.uuidString)
+            .execute()
+        return true
+    } catch {
+        print("Error unblocking user: \(error)")
+        return false
+    }
+}
+
+func submitReport(_ report: ReportInsertRow) async -> Bool {
+    guard report.reporter_id != PersonInfo.testUserID else { return false }
+    do {
+        try await supabase.from("reports")
+            .insert(report)
+            .execute()
+        return true
+    } catch {
+        print("Error submitting report: \(error)")
+        return false
+    }
+}
+
+func fetchPendingReports() async -> [ReportRow] {
+    let rows: [ReportRow] = (try? await supabase.from("reports")
+        .select()
+        .eq("status", value: "pending")
+        .order("created_at", ascending: false)
+        .execute()
+        .value) ?? []
+    return rows
+}
+
+func resolveReport(reportId: UUID, status: String, reviewerId: UUID) async {
+    struct ResolveRow: Encodable {
+        let status: String
+        let reviewed_by: UUID
+        let resolved_at: String
+    }
+    _ = try? await supabase.from("reports")
+        .update(ResolveRow(status: status, reviewed_by: reviewerId, resolved_at: ISO8601DateFormatter().string(from: Date())))
+        .eq("id", value: reportId.uuidString)
+        .execute()
+}
+
+func adminDeleteMessage(messageId: UUID) async {
+    _ = try? await supabase.from("read_receipts")
+        .delete()
+        .eq("message_id", value: messageId.uuidString)
+        .execute()
+    _ = try? await supabase.from("messages")
+        .delete()
+        .eq("id", value: messageId.uuidString)
+        .execute()
+}
+
+func adminSetUserPrivilege(targetUserId: UUID, privilegeLevel: String) async {
+    struct PrivRow: Encodable {
+        let privilege_level: String
+    }
+    _ = try? await supabase.from("profiles")
+        .update(PrivRow(privilege_level: privilegeLevel))
+        .eq("id", value: targetUserId.uuidString)
+        .execute()
 }
 
 // MARK: - AI Summarization

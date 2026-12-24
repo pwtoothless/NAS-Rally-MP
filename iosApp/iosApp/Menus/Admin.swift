@@ -8,9 +8,6 @@ import Foundation
 import Supabase
 import PhotosUI
 
-var penisChance = Int.random(in: 1..<11)
-let eggplantEmoji = "🍆"
-
 struct AdminProfile: Codable, Identifiable {
     var id: UUID
     var name: String
@@ -54,6 +51,7 @@ struct AdminView: View {
     @State private var rallies: [RallyRow] = []
     @State private var participants: [RallyParticipantRow] = []
     @State private var requests: [RallyRequestRow] = []
+    @State private var pendingReports: [ReportRow] = []
     @State private var isLoading = false
     
     @State private var selectedRally: RallyRow? = nil
@@ -61,37 +59,27 @@ struct AdminView: View {
     @State private var selectedUserForRole: AdminProfile? = nil
     @State private var selectedUserForApproval: AdminProfile? = nil
     @State private var showCreateRallySheet = false
+    @State private var passwordResetInfo: (name: String, tempPassword: String)? = nil
+    @State private var adminActionError: String? = nil
     
     var body: some View {
         VStack(spacing: 0) {
-            HStack() {
+            HStack {
                 Text("Admin Dashboard")
                     .font(.title2)
                     .bold()
                     .padding(.top, 16)
                     .padding(.bottom, 12)
-                    .onAppear() {
-                        penisChance = Int.random(in: 1..<11)
-                    }
-                if (penisChance == 1) {
-                    Text("\(eggplantEmoji)")
-                        .font(.title2)
-                        .bold()
-                        .padding(.top, 16)
-                        .padding(.bottom, 12)
-                }
                 Spacer()
             }
             .padding(.horizontal, 16)
-                .onAppear() {
-                    //print(" penis chance: \(penisChance)")
-                }
             
             HStack(spacing: 0) {
                 tabButton(title: "Users", index: 0)
                 tabButton(title: "Rallies", index: 1)
                 tabButton(title: "Roles", index: 2)
                 tabButton(title: "Approvals", index: 3)
+                tabButton(title: "Reports (\(pendingReports.count))", index: 4)
             }
             .background(Color.primary.opacity(0.05))
             .cornerRadius(12)
@@ -110,9 +98,26 @@ struct AdminView: View {
                 } else {
                     switch selectedTab {
                     case 0:
-                        UsersTabView(users: users, onDeleteComplete: {
-                            await loadAdminData()
-                        })
+                        UsersTabView(
+                            users: users,
+                            currentAdmin: person,
+                            onResetPassword: { target in
+                                Task {
+                                    let res = await adminResetUserPassword(targetUserId: target.id)
+                                    await MainActor.run {
+                                        switch res {
+                                        case .success(let tempPw):
+                                            passwordResetInfo = (target.name, tempPw)
+                                        case .failure(let err):
+                                            adminActionError = err.localizedDescription
+                                        }
+                                    }
+                                }
+                            },
+                            onDeleteComplete: {
+                                await loadAdminData()
+                            }
+                        )
                     case 1:
                         RalliesTabView(
                             rallies: rallies,
@@ -129,9 +134,39 @@ struct AdminView: View {
                             onCreateRally: { showCreateRallySheet = true }
                         )
                     case 2:
-                        PermissionsTabView(users: users, selectedUser: $selectedUserForRole)
+                        PermissionsTabView(users: users.filter { $0.privligeLevel != "Removed" }, selectedUser: $selectedUserForRole)
                     case 3:
                         ApprovalsTabView(requests: requests, users: users, rallies: rallies, selectedUser: $selectedUserForApproval)
+                    case 4:
+                        ReportsTabView(
+                            reports: pendingReports,
+                            users: users,
+                            onDeleteMessageAndResolve: { report in
+                                Task {
+                                    if let msgId = report.messageId {
+                                        await adminDeleteMessage(messageId: msgId)
+                                    }
+                                    await resolveReport(reportId: report.id, status: "resolved", reviewerId: person.id)
+                                    await loadAdminData()
+                                }
+                            },
+                            onSuspendUserAndResolve: { report in
+                                Task {
+                                    if let msgId = report.messageId {
+                                        await adminDeleteMessage(messageId: msgId)
+                                    }
+                                    await adminSetUserPrivilege(targetUserId: report.reportedUserId, privilegeLevel: "Suspended")
+                                    await resolveReport(reportId: report.id, status: "resolved", reviewerId: person.id)
+                                    await loadAdminData()
+                                }
+                            },
+                            onDismissReport: { report in
+                                Task {
+                                    await resolveReport(reportId: report.id, status: "dismissed", reviewerId: person.id)
+                                    await loadAdminData()
+                                }
+                            }
+                        )
                     default:
                         EmptyView()
                     }
@@ -149,7 +184,7 @@ struct AdminView: View {
             })
         }
         .sheet(item: $selectedRally) { rally in
-            RallyDetailSheet(rally: rally, allUsers: users, allParticipants: participants, onUpdate: {
+            RallyDetailSheet(rally: rally, currentAdmin: person, allUsers: users, allParticipants: participants, onUpdate: {
                 Task {
                     await loadAdminData()
                 }
@@ -163,7 +198,7 @@ struct AdminView: View {
             })
         }
         .sheet(item: $selectedUserForRole) { user in
-            PermissionDetailSheet(user: user, onSave: { updatedLevel in
+            PermissionDetailSheet(user: user, onSave: { _ in
                 Task {
                     await loadAdminData()
                 }
@@ -179,6 +214,29 @@ struct AdminView: View {
                     Task { await loadAdminData() }
                 }
             )
+        }
+        .alert("Temporary Password Set", isPresented: Binding(
+            get: { passwordResetInfo != nil },
+            set: { if !$0 { passwordResetInfo = nil } }
+        )) {
+            if let info = passwordResetInfo {
+                Button("Copy Password") {
+                    UIPasteboard.general.string = info.tempPassword
+                }
+            }
+            Button("Done", role: .cancel) {}
+        } message: {
+            if let info = passwordResetInfo {
+                Text("Temporary password for \(info.name):\n\n\(info.tempPassword)\n\nShare this securely with the verified user and instruct them to change it in Settings.")
+            }
+        }
+        .alert("Admin Error", isPresented: Binding(
+            get: { adminActionError != nil },
+            set: { if !$0 { adminActionError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(adminActionError ?? "")
         }
     }
     
@@ -228,6 +286,8 @@ struct AdminView: View {
                 .execute()
                 .value
             self.requests = fetchedRequests
+
+            self.pendingReports = await fetchPendingReports()
         } catch {
             print("Error loading admin data: \(error)")
         }
@@ -238,7 +298,6 @@ struct AdminView: View {
         isLoading = true
         let idStr = rally.id.uuidString
         
-        // 1. Fetch and delete any signed waivers referencing waivers for this rally
         struct WaiverIdRow: Decodable {
             let id: UUID
         }
@@ -255,37 +314,44 @@ struct AdminView: View {
                 .execute()
         }
         
-        // 2. Delete waivers for this rally
         try? await supabase.from("waivers")
             .delete()
             .eq("rally_id", value: idStr)
             .execute()
+
+        struct MsgIdRow: Decodable { let id: UUID }
+        let msgRows: [MsgIdRow] = (try? await supabase.from("messages")
+            .select("id")
+            .eq("group_id", value: idStr)
+            .execute()
+            .value) ?? []
+        for msg in msgRows {
+            try? await supabase.from("read_receipts")
+                .delete()
+                .eq("message_id", value: msg.id.uuidString)
+                .execute()
+        }
         
-        // 3. Delete chat messages for this rally's group
         try? await supabase.from("messages")
             .delete()
             .eq("group_id", value: idStr)
             .execute()
         
-        // 4. Delete group members
         try? await supabase.from("group_members")
             .delete()
             .eq("group_id", value: idStr)
             .execute()
         
-        // 5. Delete rally requests
         try? await supabase.from("rally_requests")
             .delete()
             .eq("rally_id", value: idStr)
             .execute()
         
-        // 6. Delete rally participants
         try? await supabase.from("rally_participants")
             .delete()
             .eq("rally_id", value: idStr)
             .execute()
         
-        // 7. Delete rally from rallies table
         do {
             try await supabase.from("rallies")
                 .delete()
@@ -299,7 +365,6 @@ struct AdminView: View {
                 .execute()
         }
         
-        // 8. Delete group from groups table by ID and name
         try? await supabase.from("groups")
             .delete()
             .eq("id", value: idStr)
@@ -309,6 +374,8 @@ struct AdminView: View {
             .delete()
             .eq("name", value: rally.name)
             .execute()
+
+        _ = try? await supabase.storage.from("RallyLogos").remove(paths: ["\(rally.name).png"])
         
         await loadAdminData()
     }
@@ -316,6 +383,8 @@ struct AdminView: View {
 
 struct UsersTabView: View {
     let users: [AdminProfile]
+    let currentAdmin: PersonInfo
+    let onResetPassword: (AdminProfile) -> Void
     let onDeleteComplete: () async -> Void
     
     @State private var selectedUserForProfile: AdminProfile? = nil
@@ -374,6 +443,12 @@ struct UsersTabView: View {
                 }) {
                     Label("ID", systemImage: "person.text.rectangle")
                 }
+
+                Button(action: {
+                    onResetPassword(user)
+                }) {
+                    Label("Reset Password", systemImage: "key.fill")
+                }
                 
                 Button(role: .destructive, action: {
                     userToDeleteStep1 = user
@@ -393,7 +468,7 @@ struct UsersTabView: View {
         }
         .listStyle(.insetGrouped)
         .sheet(item: $selectedUserForProfile) { user in
-            UserProfileDetailSheet(user: user)
+            UserProfileDetailSheet(user: user, currentAdmin: currentAdmin)
         }
         .alert(
             "Delete Account for \(userToDeleteStep1?.name ?? "User")?",
@@ -428,7 +503,7 @@ struct UsersTabView: View {
                 userToDeleteStep2 = nil
             }
         } message: {
-            Text("This will permanently delete login credentials for \(userToDeleteStep2?.name ?? "this user"). Their profile record and signed waivers will be retained for legal compliance.")
+            Text("This will permanently delete login credentials, PII, profile photo, and ID document for \(userToDeleteStep2?.name ?? "this user"). Only minimal signed waiver audit records are retained for legal compliance.")
         }
     }
 }
@@ -569,6 +644,7 @@ enum AttendeeSortOption: String, CaseIterable, Identifiable {
 struct RallyDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let rally: RallyRow
+    let currentAdmin: PersonInfo
     let allUsers: [AdminProfile]
     let allParticipants: [RallyParticipantRow]
     let onUpdate: () -> Void
@@ -618,7 +694,7 @@ struct RallyDetailSheet: View {
     
     var eligibleUsers: [AdminProfile] {
         let userIdsInRally = allParticipants.filter { $0.rally_id == rally.id }.map { $0.user_id }
-        return allUsers.filter { !userIdsInRally.contains($0.id) }
+        return allUsers.filter { !userIdsInRally.contains($0.id) && $0.privligeLevel != "Removed" }
     }
     
     var body: some View {
@@ -863,7 +939,7 @@ struct RallyDetailSheet: View {
                 })
             }
             .sheet(item: $selectedUserProfile) { user in
-                UserProfileDetailSheet(user: user)
+                UserProfileDetailSheet(user: user, currentAdmin: currentAdmin)
             }
             .task {
                 await loadWaiverStatus()
@@ -936,11 +1012,21 @@ struct RallyDetailSheet: View {
                     let id: UUID
                 }
                 
-                let groups: [GroupRow] = try await supabase.from("groups")
+                let groupsById: [GroupRow] = (try? await supabase.from("groups")
                     .select("id")
-                    .eq("name", value: rally.name)
+                    .eq("id", value: rally.id.uuidString)
                     .execute()
-                    .value
+                    .value) ?? []
+                let groups: [GroupRow]
+                if !groupsById.isEmpty {
+                    groups = groupsById
+                } else {
+                    groups = try await supabase.from("groups")
+                        .select("id")
+                        .eq("name", value: rally.name)
+                        .execute()
+                        .value
+                }
                 
                 if let groupId = groups.first?.id {
                     try await supabase.from("group_members")
@@ -991,11 +1077,21 @@ struct RallyDetailSheet: View {
                     let id: UUID
                 }
                 
-                let groups: [GroupRow] = try await supabase.from("groups")
+                let groupsById: [GroupRow] = (try? await supabase.from("groups")
                     .select("id")
-                    .eq("name", value: rally.name)
+                    .eq("id", value: rally.id.uuidString)
                     .execute()
-                    .value
+                    .value) ?? []
+                let groups: [GroupRow]
+                if !groupsById.isEmpty {
+                    groups = groupsById
+                } else {
+                    groups = try await supabase.from("groups")
+                        .select("id")
+                        .eq("name", value: rally.name)
+                        .execute()
+                        .value
+                }
                 
                 if let groupId = groups.first?.id {
                     struct GroupMemberInsert: Encodable {
@@ -1222,6 +1318,7 @@ struct PermissionDetailSheet: View {
 struct UserProfileDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let user: AdminProfile
+    var currentAdmin: PersonInfo? = nil
     @State private var profileImageURL: URL? = nil
     @State private var idImage: UIImage? = nil
     @State private var isLoadingID = false
@@ -1339,8 +1436,8 @@ struct UserProfileDetailSheet: View {
             }
             .task {
                 isLoadingID = true
-                let adminPerson = PersonInfo(id: user.id, name: "", theme: "", bio: "", privligeLevel: "Admin", tos: true, instaHandle: "", carModel: "", phoneNumber: "")
-                if let data = await getCachedUserIDImageData(for: user.id, currentUser: adminPerson) {
+                let reader = currentAdmin ?? PersonInfo(id: user.id, name: "", theme: "", bio: "", privligeLevel: "Admin", tos: true, instaHandle: "", carModel: "", phoneNumber: "")
+                if let data = await getCachedUserIDImageData(for: user.id, currentUser: reader) {
                     if let image = UIImage(data: data) {
                         self.idImage = image
                     }
@@ -1490,10 +1587,10 @@ struct ApprovalDetailSheet: View {
                 }
             }
             .sheet(isPresented: $showProfile) {
-                UserProfileDetailSheet(user: user)
+                UserProfileDetailSheet(user: user, currentAdmin: person)
             }
             .sheet(isPresented: $showID) {
-                MockIDSheet(userId: user.id)
+                SubmittedIDSheet(userId: user.id, currentAdmin: person)
             }
         }
     }
@@ -1532,11 +1629,21 @@ struct ApprovalDetailSheet: View {
                     .execute()
                 
                 struct GroupRow: Decodable { let id: UUID }
-                let groups: [GroupRow] = try await supabase.from("groups")
+                let groupsById: [GroupRow] = (try? await supabase.from("groups")
                     .select("id")
-                    .eq("name", value: rally.name)
+                    .eq("id", value: rally.id.uuidString)
                     .execute()
-                    .value
+                    .value) ?? []
+                let groups: [GroupRow]
+                if !groupsById.isEmpty {
+                    groups = groupsById
+                } else {
+                    groups = try await supabase.from("groups")
+                        .select("id")
+                        .eq("name", value: rally.name)
+                        .execute()
+                        .value
+                }
                 
                 if let groupId = groups.first?.id {
                     struct GroupMemberInsert: Encodable {
@@ -1581,11 +1688,21 @@ struct ApprovalDetailSheet: View {
                             .execute()
                         
                         struct GroupRow: Decodable { let id: UUID }
-                        let groups: [GroupRow] = try await supabase.from("groups")
+                        let groupsById: [GroupRow] = (try? await supabase.from("groups")
                             .select("id")
-                            .eq("name", value: rally.name)
+                            .eq("id", value: rally.id.uuidString)
                             .execute()
-                            .value
+                            .value) ?? []
+                        let groups: [GroupRow]
+                        if !groupsById.isEmpty {
+                            groups = groupsById
+                        } else {
+                            groups = try await supabase.from("groups")
+                                .select("id")
+                                .eq("name", value: rally.name)
+                                .execute()
+                                .value
+                        }
                         
                         if let groupId = groups.first?.id {
                             struct GroupMemberInsert: Encodable {
@@ -1615,9 +1732,10 @@ struct ApprovalDetailSheet: View {
     }
 }
 
-struct MockIDSheet: View {
+struct SubmittedIDSheet: View {
     @Environment(\.dismiss) private var dismiss
     let userId: UUID
+    let currentAdmin: PersonInfo
     @State private var idImage: UIImage? = nil
     @State private var isLoading = false
     
@@ -1656,14 +1774,77 @@ struct MockIDSheet: View {
             }
             .task {
                 isLoading = true
-                let adminPerson = PersonInfo(id: userId, name: "", theme: "", bio: "", privligeLevel: "Admin", tos: true, instaHandle: "", carModel: "", phoneNumber: "")
-                if let data = await getCachedUserIDImageData(for: userId, currentUser: adminPerson) {
+                if let data = await getCachedUserIDImageData(for: userId, currentUser: currentAdmin) {
                     if let image = UIImage(data: data) {
                         self.idImage = image
                     }
                 }
                 isLoading = false
             }
+        }
+    }
+}
+
+struct ReportsTabView: View {
+    let reports: [ReportRow]
+    let users: [AdminProfile]
+    let onDeleteMessageAndResolve: (ReportRow) -> Void
+    let onSuspendUserAndResolve: (ReportRow) -> Void
+    let onDismissReport: (ReportRow) -> Void
+
+    var body: some View {
+        let userMap = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
+        if reports.isEmpty {
+            ContentUnavailableView(
+                "No Pending Reports",
+                systemImage: "checkmark.shield",
+                description: Text("All community reports have been reviewed.")
+            )
+        } else {
+            List(reports) { report in
+                let reportedName = userMap[report.reportedUserId]?.name ?? report.reportedUserId.uuidString
+                let reporterName = report.reporterId.flatMap { userMap[$0]?.name } ?? "User"
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Reported: \(reportedName)")
+                        .font(.headline)
+                    Text("Reason: \(report.reason) (by \(reporterName))")
+                        .font(.caption)
+                        .foregroundColor(.red)
+                    if let excerpt = report.messageExcerpt, !excerpt.isEmpty {
+                        Text("\"\(excerpt)\"")
+                            .font(.subheadline)
+                            .padding(8)
+                            .background(Color.primary.opacity(0.05))
+                            .cornerRadius(8)
+                    }
+                    if let details = report.details, !details.isEmpty {
+                        Text("Notes: \(details)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        if report.messageId != nil {
+                            Button("Delete Msg") {
+                                onDeleteMessageAndResolve(report)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button("Suspend User") {
+                            onSuspendUserAndResolve(report)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        Button("Dismiss") {
+                            onDismissReport(report)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .font(.caption)
+                    .padding(.top, 4)
+                }
+                .padding(.vertical, 6)
+            }
+            .listStyle(.insetGrouped)
         }
     }
 }

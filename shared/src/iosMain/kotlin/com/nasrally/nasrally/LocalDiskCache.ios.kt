@@ -29,7 +29,7 @@ actual object LocalDiskCache {
         return fullPath
     }
 
-    private fun getFilePath(key: String): String = "${getCachePath()}/$key"
+    private fun getFilePath(key: String): String = "${getCachePath()}/${CacheVersion.versionedKey(key)}"
 
     actual fun getBytes(key: String): ByteArray? {
         val path = getFilePath(key)
@@ -53,15 +53,16 @@ actual object LocalDiskCache {
     }
 
     actual fun getTimestamp(key: String): Long? {
-        return LocalCache.getLong("ts_$key")
+        return LocalCache.getLong("ts_${CacheVersion.versionedKey(key)}")
     }
 
     actual fun saveTimestamp(key: String, timestamp: Long) {
-        LocalCache.setLong("ts_$key", timestamp)
+        LocalCache.setLong("ts_${CacheVersion.versionedKey(key)}", timestamp)
     }
 
     actual fun remove(key: String) {
         val fileManager = NSFileManager.defaultManager
         fileManager.removeItemAtPath(getFilePath(key), error = null)
+        LocalCache.remove("ts_${CacheVersion.versionedKey(key)}")
     }
 }

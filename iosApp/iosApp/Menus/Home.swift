@@ -8,16 +8,17 @@ import SwiftUI
 struct HomeView: View {
     @Binding var person: PersonInfo
     @State private var profileImageData: Data? = nil
-    
+
     // AI Summary State
     @State private var aiSummary: String? = nil
     @State private var isLoadingSummary: Bool = false
     @State private var gradientOffset: CGFloat = -1.0
-    
+    @State private var restrictMessage: String? = nil
+
     // Gradient colors matching themes
     let aiGradientColors = [
-        Color(hexString: "#1E54B3") ?? .blue,
-        Color(hexString: "#C11326") ?? .red
+        Color(hexString: "#1E54B3"),
+        Color(hexString: "#C11326")
     ]
 
     var body: some View {
@@ -32,7 +33,7 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 6)
-                
+
                 // Main Page Profile Card
                 HStack {
                     if let data = profileImageData, let uiImage = UIImage(data: data) {
@@ -47,7 +48,7 @@ struct HomeView: View {
                             .foregroundStyle(.gray)
                             .frame(width: 100, height: 100)
                     }
-                    
+
                     Text("Hi, " + person.name.replacingOccurrences(of: "\"", with: ""))
                         .padding()
                         .font(.headline)
@@ -57,7 +58,7 @@ struct HomeView: View {
                 .frame(height: 150)
                 .glassEffectCompat(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .padding(.horizontal, 16)
-                
+
                 // AI Summary Section
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -69,20 +70,23 @@ struct HomeView: View {
                                     endPoint: .bottomTrailing
                                 )
                             )
-                        VStack {
+                        VStack(alignment: .leading) {
                             Text("AI Notification Summary - Beta")
                                 .font(.headline)
                                 .bold()
-                            Text("This is AI and it may make mistakes")
+                            Text("This is AI (processed via OpenRouter) and it may make mistakes")
                                 .italic()
                                 .font(.footnote)
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 24)
-                    
-                    if isLoadingSummary {
-                        // Shimmering Gradient Loading State
+
+                    if !person.aiSummariesEnabled {
+                        Text("AI Summaries are disabled in Settings.")
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 16)
+                    } else if isLoadingSummary {
                         RoundedRectangle(cornerRadius: 16)
                             .fill(
                                 LinearGradient(
@@ -114,9 +118,16 @@ struct HomeView: View {
                             .foregroundColor(.secondary)
                             .padding(.horizontal, 16)
                     }
+
+                    if let restrict = restrictMessage {
+                        Text(restrict)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 16)
+                    }
                 }
-                
-                Spacer() // Top Aligns the Page
+
+                Spacer()
             }
         }
         .refreshable {
@@ -128,76 +139,69 @@ struct HomeView: View {
             await loadAISummary(forceRefresh: false)
         }
     }
-    
+
     // MARK: - AI Summary Logic
-    
+
     private func loadAISummary(forceRefresh: Bool) async {
-        guard !person.isTestUser else { return }
-        
+        guard !person.isTestUser && person.aiSummariesEnabled else { return }
+
         let defaults = UserDefaults.standard
         let lastFetchKey = "aiSummaryLastFetch_\(person.id.uuidString)"
         let summaryKey = "aiSummaryText_\(person.id.uuidString)"
-        
+
         let lastFetchTime = defaults.object(forKey: lastFetchKey) as? Date
         let cachedSummary = defaults.string(forKey: summaryKey)
-        
+
         let now = Date()
         let timeSinceLastFetch = lastFetchTime.map { now.timeIntervalSince($0) } ?? .infinity
-        
+
         // 6 hours = 21600 seconds, 30 mins = 1800 seconds
         let shouldFetch: Bool
-        
+
         if forceRefresh {
-            // Only allow manual refresh if it's been more than 30 mins
             if timeSinceLastFetch > 1800 {
                 shouldFetch = true
+                restrictMessage = nil
             } else {
                 shouldFetch = false
-                print("Manual refresh restricted: Wait 30 mins between fetches. (Current wait: \(Int(1800 - timeSinceLastFetch)) seconds left)")
+                let remainingSec = max(1, Int(1800 - timeSinceLastFetch))
+                let mins = remainingSec / 60
+                let secs = remainingSec % 60
+                restrictMessage = "Please wait \(mins) minute(s) and \(secs) second(s) before refreshing again."
             }
         } else {
-            // Auto fetch if no cache or older than 6 hours
-            if cachedSummary == nil || timeSinceLastFetch > 21600 {
-                shouldFetch = true
-            } else {
-                shouldFetch = false
-            }
+            restrictMessage = nil
+            shouldFetch = (cachedSummary == nil || timeSinceLastFetch > 21600)
         }
-        
+
         if !shouldFetch {
             if let cached = cachedSummary {
                 self.aiSummary = cached
             }
             return
         }
-        
-        // Perform Fetch. If it's a manual refresh, the pull-to-refresh spinner is already showing, 
-        // so we don't need the shimmering gradient (which can cause view redrawing and cancel the task).
+
         if !forceRefresh {
             isLoadingSummary = true
         }
-        
-        defer { 
+
+        defer {
             if !forceRefresh {
-                isLoadingSummary = false 
+                isLoadingSummary = false
             }
         }
-        
+
         do {
-            // We use a detached task to completely prevent SwiftUI from cancelling the network request 
-            // if the view redraws or the user scrolls away during the pull-to-refresh.
             let fetchedSummary = try await Task.detached {
                 return try await fetchAISummary()
             }.value
-            
-            // Save to cache
+
             defaults.set(now, forKey: lastFetchKey)
             defaults.set(fetchedSummary, forKey: summaryKey)
-            
+
             self.aiSummary = fetchedSummary
         } catch {
             print("Failed to fetch AI Summary: \(error)")
-            // Fallback to cache if error, unless the error was a cancellation (which shouldn't happen anymore)
             if let cached = cachedSummary {
                 self.aiSummary = cached
             } else {

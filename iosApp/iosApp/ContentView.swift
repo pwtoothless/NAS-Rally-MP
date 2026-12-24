@@ -9,6 +9,7 @@ import Shared
 /// Primary tab navigation container view for iOS app.
 struct ContentView: View {
     @Binding var person: PersonInfo
+    var onLogout: () -> Void = {}
     @State private var bannerData: InAppBannerData? = nil
     @State private var selectedTabTag = 0
 
@@ -26,13 +27,13 @@ struct ContentView: View {
                         Tab("Chat", systemImage: "bubble.left.and.bubble.right", value: 2) {
                             ChatView(person: $person)
                         }
-                        Tab("Wavers", systemImage: "long.text.page.and.pencil", value: 3) {
+                        Tab("Waivers", systemImage: "long.text.page.and.pencil", value: 3) {
                             WaversView(person: $person)
                         }
                         Tab("Settings", systemImage: "gearshape", value: 4) {
-                            SettingsView(person: $person)
+                            SettingsView(person: $person, onLogout: onLogout)
                         }
-                        if (person.privligeLevel == "Admin") {
+                        if person.privligeLevel == "Admin" {
                             Tab("Admin", systemImage: "person.badge.checkmark.seal.fill", value: 5) {
                                 AdminView(person: $person)
                             }
@@ -51,9 +52,9 @@ struct ContentView: View {
                             .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                             .tag(2)
                         WaversView(person: $person)
-                            .tabItem { Label("Wavers", systemImage: "doc.text") }
+                            .tabItem { Label("Waivers", systemImage: "doc.text") }
                             .tag(3)
-                        SettingsView(person: $person)
+                        SettingsView(person: $person, onLogout: onLogout)
                             .tabItem { Label("Settings", systemImage: "gearshape") }
                             .tag(4)
                         if person.privligeLevel == "Admin" {
@@ -68,6 +69,7 @@ struct ContentView: View {
             if let banner = bannerData {
                 SubtleInAppBannerView(
                     data: banner,
+                    themeColor: person.themeColor,
                     onTap: {
                         selectedTabTag = 2
                         NotificationManager.shared.dismissInAppBanner()
@@ -104,6 +106,7 @@ struct ContentView: View {
 
 struct SubtleInAppBannerView: View {
     let data: InAppBannerData
+    var themeColor: Color = .blue
     let onTap: () -> Void
     let onDismiss: () -> Void
 
@@ -111,10 +114,10 @@ struct SubtleInAppBannerView: View {
         HStack(spacing: 12) {
             Image(systemName: "bubble.left.and.bubble.right.fill")
                 .font(.system(size: 20, weight: .bold))
-                .foregroundColor(.blue)
+                .foregroundColor(themeColor)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(data.groupName) (\(data.unreadCount) new messages)")
+                Text("\(data.groupName) (\(data.unreadCount) new message\(data.unreadCount == 1 ? "" : "s"))")
                     .font(.subheadline)
                     .bold()
                     .foregroundColor(.primary)

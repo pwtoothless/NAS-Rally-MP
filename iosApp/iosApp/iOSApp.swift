@@ -146,7 +146,10 @@ struct iOSApp: App {
                             person: Binding(
                                 get: { person },
                                 set: { personInfo = $0 }
-                            )
+                            ),
+                            onLogout: {
+                                personInfo = nil
+                            }
                         )
                     }
                 } else {

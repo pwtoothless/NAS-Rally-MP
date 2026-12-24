@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -136,6 +139,8 @@ fun ContentView(
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     val bannerData by NotificationManager.inAppBannerState.collectAsState()
+    val unreadCounts by NotificationManager.unreadCounts.collectAsState()
+    val totalUnread = unreadCounts.values.sum()
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -154,14 +159,24 @@ fun ContentView(
                         onClick = { selectedTab = 1 }
                     )
                     NavigationBarItem(
-                        icon = { Icon(Icons.Default.Chat, contentDescription = "Chat") },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (totalUnread > 0) {
+                                        Badge { Text(if (totalUnread > 99) "99+" else "$totalUnread") }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Chat, contentDescription = "Chat")
+                            }
+                        },
                         label = { Text("Chat") },
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 }
                     )
                     NavigationBarItem(
-                        icon = { Icon(Icons.Default.Description, contentDescription = "Wavers") },
-                        label = { Text("Wavers") },
+                        icon = { Icon(Icons.Default.Description, contentDescription = "Waivers") },
+                        label = { Text("Waivers") },
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 }
                     )
@@ -234,7 +249,8 @@ fun SubtleInAppBannerOverlay(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, start = 16.dp, end = 16.dp),
+            .statusBarsPadding()
+            .padding(top = 8.dp, start = 16.dp, end = 16.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Card(

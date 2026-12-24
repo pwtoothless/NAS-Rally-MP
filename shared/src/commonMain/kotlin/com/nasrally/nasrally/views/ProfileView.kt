@@ -18,15 +18,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,8 +42,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nasrally.nasrally.PersonInfo
-import com.nasrally.nasrally.getProfileImageURL
+import com.nasrally.nasrally.ProfanityFilter
 import com.nasrally.nasrally.updateProfile
+import com.nasrally.nasrally.uploadProfileImage
 import kotlinx.coroutines.launch
 
 /**
@@ -57,6 +60,9 @@ fun ProfileView(
 ) {
     var editMode by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isUploadingPhoto by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var avatarRefreshTick by remember { mutableIntStateOf(0) }
 
     var nameInput by remember(person) { mutableStateOf(person.name) }
     var bioInput by remember(person) { mutableStateOf(person.bio) }
@@ -65,11 +71,18 @@ fun ProfileView(
     var phoneNumberInput by remember(person) { mutableStateOf(person.phoneNumber) }
 
     val scope = rememberCoroutineScope()
-    var profileImageUrl by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(person.id) {
-        if (!person.isTestUser) {
-            profileImageUrl = getProfileImageURL(person.id)
+    val pickPhoto = rememberImagePicker(source = ImageSource.GALLERY) { bytes ->
+        isUploadingPhoto = true
+        statusMessage = null
+        scope.launch {
+            val res = uploadProfileImage(person.id, bytes)
+            isUploadingPhoto = false
+            res.onSuccess {
+                avatarRefreshTick++
+                statusMessage = "Profile photo updated!"
+            }.onFailure { err ->
+                statusMessage = err.message ?: "Failed to upload photo."
+            }
         }
     }
 
@@ -93,30 +106,41 @@ fun ProfileView(
             TextButton(
                 onClick = {
                     if (editMode) {
+                        if (ProfanityFilter.containsObjectionableContent(nameInput) ||
+                            ProfanityFilter.containsObjectionableContent(bioInput) ||
+                            ProfanityFilter.containsObjectionableContent(instaHandleInput) ||
+                            ProfanityFilter.containsObjectionableContent(carModelInput)
+                        ) {
+                            statusMessage = "Profile text contains objectionable content."
+                            return@TextButton
+                        }
+                        statusMessage = null
                         isSaving = true
                         val updated = person.copy(
-                            name = nameInput,
-                            bio = bioInput,
-                            instaHandle = instaHandleInput,
-                            carModel = carModelInput,
-                            phoneNumber = phoneNumberInput
+                            name = nameInput.trim(),
+                            bio = bioInput.trim(),
+                            instaHandle = instaHandleInput.trim(),
+                            carModel = carModelInput.trim(),
+                            phoneNumber = phoneNumberInput.trim()
                         )
-                        onUpdatePerson(updated)
                         scope.launch {
                             try {
                                 updateProfile(updated)
+                                onUpdatePerson(updated)
                                 editMode = false
+                                statusMessage = "Profile saved!"
                             } catch (e: Exception) {
-                                println("Failed to update profile: ${e.message}")
+                                statusMessage = e.message ?: "Failed to update profile."
                             } finally {
                                 isSaving = false
                             }
                         }
                     } else {
+                        statusMessage = null
                         editMode = true
                     }
                 },
-                enabled = !isSaving
+                enabled = !isSaving && !person.isTestUser
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp))
@@ -138,27 +162,57 @@ fun ProfileView(
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CachedProfileImage(
-                userId = person.id,
-                contentDescription = "Profile Picture",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(100.dp)
-                    .clip(CircleShape),
-                loading = {
-                    CircularProgressIndicator(modifier = Modifier.size(36.dp))
-                },
-                error = {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = "Default Profile",
-                        modifier = Modifier
-                            .size(100.dp)
-                            .clip(CircleShape),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            androidx.compose.runtime.key(avatarRefreshTick) {
+                CachedProfileImage(
+                    userId = person.id,
+                    contentDescription = "Profile Picture",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(100.dp)
+                        .clip(CircleShape),
+                    loading = {
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                    },
+                    error = {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Default Profile",
+                            modifier = Modifier
+                                .size(100.dp)
+                                .clip(CircleShape),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                )
+            }
+
+            if (!person.isTestUser) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { pickPhoto() },
+                    enabled = !isUploadingPhoto
+                ) {
+                    if (isUploadingPhoto) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Uploading...")
+                    } else {
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Change Photo")
+                    }
                 }
-            )
+            }
+
+            statusMessage?.let { msg ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (msg.contains("fail", true) || msg.contains("objectionable", true))
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 

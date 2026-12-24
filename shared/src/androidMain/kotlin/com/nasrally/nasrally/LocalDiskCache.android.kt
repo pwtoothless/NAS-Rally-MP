@@ -1,6 +1,5 @@
 package com.nasrally.nasrally
 
-import android.app.Application
 import java.io.File
 
 /**
@@ -9,14 +8,8 @@ import java.io.File
  */
 actual object LocalDiskCache {
     private fun getCacheDir(): File {
-        val app = try {
-            val activityThreadClass = Class.forName("android.app.ActivityThread")
-            val method = activityThreadClass.getMethod("currentApplication")
-            method.invoke(null) as? Application
-        } catch (_: Exception) {
-            null
-        }
-        val baseDir = app?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".", "nasrally_cache")
+        val baseDir = AndroidContextHolder.get()?.cacheDir
+            ?: File(System.getProperty("java.io.tmpdir") ?: ".", "nasrally_cache")
         val dir = File(baseDir, "nasrally_disk_cache")
         if (!dir.exists()) {
             dir.mkdirs()

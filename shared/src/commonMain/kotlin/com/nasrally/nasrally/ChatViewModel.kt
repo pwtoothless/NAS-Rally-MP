@@ -63,16 +63,31 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
      */
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _canLoadMoreState = MutableStateFlow(true)
+    val canLoadMoreState: StateFlow<Boolean> = _canLoadMoreState.asStateFlow()
+
     private val pageSize = 50
     private var currentPage = 0
     private var canLoadMore = true
     private val cacheKey = "chat_messages_$groupId"
+    private var messagesChannel = supabase.channel("chat:$groupId")
+    private var receiptsChannel = supabase.channel("read_receipts:$groupId")
 
     init {
         loadCachedMessages()
         setupRealtimeSubscription()
         scope.launch {
             loadGroupMembers()
+        }
+    }
+
+    /**
+     * Unsubscribes active Supabase Realtime channels when the chat thread is closed.
+     */
+    fun dispose() {
+        scope.launch {
+            runCatching { messagesChannel.unsubscribe() }
+            runCatching { receiptsChannel.unsubscribe() }
         }
     }
 
@@ -136,8 +151,7 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
      * Connects Supabase Realtime channels for live Postgres insertions into `messages` and `read_receipts` tables.
      */
     private fun setupRealtimeSubscription() {
-        val channel = supabase.channel("chat:$groupId")
-        val changeFlow = channel.postgresChangeFlow<PostgresAction.Insert>(
+        val changeFlow = messagesChannel.postgresChangeFlow<PostgresAction.Insert>(
             schema = "public"
         ) {
             table = "messages"
@@ -158,10 +172,9 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
                 ensureProfileLoaded(newMessage.senderId)
             }
         }
-        scope.launch { channel.subscribe() }
+        scope.launch { messagesChannel.subscribe() }
 
-        val readChannel = supabase.channel("read_receipts:$groupId")
-        val receiptsFlow = readChannel.postgresChangeFlow<PostgresAction.Insert>(
+        val receiptsFlow = receiptsChannel.postgresChangeFlow<PostgresAction.Insert>(
             schema = "public"
         ) {
             table = "read_receipts"
@@ -171,6 +184,7 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
             receiptsFlow.collect { action ->
                 try {
                     val receipt = action.decodeRecord<ReadReceipt>()
+                    if (_messages.value.none { it.id == receipt.messageId }) return@collect
                     _readReceipts.update { currentMap ->
                         val updatedMap = currentMap.toMutableMap()
                         val list = updatedMap[receipt.messageId]?.toMutableList() ?: mutableListOf()
@@ -185,7 +199,7 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
                 }
             }
         }
-        scope.launch { readChannel.subscribe() }
+        scope.launch { receiptsChannel.subscribe() }
     }
 
     /**
@@ -218,7 +232,11 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
     suspend fun loadMessages(isRefresh: Boolean = false, currentUserId: String? = null) {
         if (_isLoading.value || (!canLoadMore && !isRefresh)) return
         _isLoading.value = true
-        if (isRefresh) { currentPage = 0; canLoadMore = true }
+        if (isRefresh) {
+            currentPage = 0
+            canLoadMore = true
+            _canLoadMoreState.value = true
+        }
 
         val from = currentPage * pageSize
         val to = from + pageSize - 1
@@ -231,7 +249,10 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
                     range(from.toLong(), to.toLong())
                 }.decodeList()
 
-            if (fetched.size < pageSize) canLoadMore = false
+            if (fetched.size < pageSize) {
+                canLoadMore = false
+                _canLoadMoreState.value = false
+            }
 
             var updatedList: List<Message> = emptyList()
             _messages.update { current ->
@@ -333,12 +354,16 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
     }
 
     /**
-     * Sends a new chat message to Supabase.
+     * Sends a new chat message to Supabase after client-side objectionable content screening.
      *
      * @param content Text body of the message.
      * @param senderId User ID of the message sender.
+     * @return `null` on success, or a user-facing error message on rejection/failure.
      */
-    suspend fun sendMessage(content: String, senderId: String) {
+    suspend fun sendMessage(content: String, senderId: String): String? {
+        if (ProfanityFilter.containsObjectionableContent(content)) {
+            return "Message contains objectionable content and cannot be posted."
+        }
         val now = Clock.System.now().toString()
         val newMessage = Message(
             id = Uuid.random().toString(),
@@ -363,14 +388,21 @@ class ChatViewModel(val groupId: String, private val scope: CoroutineScope) {
             updated
         }
 
-        try {
+        return try {
             supabase.from("messages").insert(newMessage)
             supabase.from("read_receipts").upsert(ReadReceiptInsert(newMessage.id, senderId, now))
-        } catch (_: Exception) {
+            null
+        } catch (e: Exception) {
             _messages.update { current ->
                 val updated = current.filter { it.id != newMessage.id }
                 saveCachedMessages(updated)
                 updated
+            }
+            val msg = e.message ?: ""
+            if (msg.contains("objectionable", ignoreCase = true)) {
+                "Message contains objectionable content and cannot be posted."
+            } else {
+                "Failed to send message. Please try again."
             }
         }
     }

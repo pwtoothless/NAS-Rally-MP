@@ -54,6 +54,7 @@ struct PersonInfo: Identifiable {
     var instaHandle: String
     var carModel: String
     var phoneNumber: String
+    var aiSummariesEnabled: Bool = true
 
     var toAdminProfile: AdminProfile {
         AdminProfile(
@@ -85,21 +86,14 @@ extension PersonInfo {
             tos: true,
             instaHandle: "",
             carModel: "",
-            phoneNumber: ""
+            phoneNumber: "",
+            aiSummariesEnabled: true
         )
     }
 
     var isTestUser: Bool {
         id == Self.testUserID
     }
-}
-
-struct SensitiveInfoRow: Codable {
-    var id: UUID
-    var ccn: Int
-    var cvv: Int
-    var exp: String
-    var name: String
 }
 
 struct CalendarEvent {
@@ -167,5 +161,70 @@ struct RallyRow: Codable, Identifiable {
         case eventEnd = "event_end"
         case eventImage = "event_image"
         case eventCost = "event_cost"
+    }
+}
+
+struct BlockedUserRow: Codable, Identifiable {
+    let id: UUID
+    let blockerId: UUID
+    let blockedId: UUID
+    let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case blockerId = "blocker_id"
+        case blockedId = "blocked_id"
+        case createdAt = "created_at"
+    }
+}
+
+struct BlockedUserInsertRow: Encodable {
+    let blocker_id: UUID
+    let blocked_id: UUID
+}
+
+enum ReportReason: String, CaseIterable, Identifiable {
+    case harassment = "Harassment or Abuse"
+    case hateSpeech = "Hate Speech or Discrimination"
+    case inappropriateContent = "Inappropriate or Explicit Content"
+    case spam = "Spam or Scam"
+    case other = "Other"
+
+    var id: String { rawValue }
+}
+
+struct ReportInsertRow: Encodable {
+    let reporter_id: UUID
+    let reported_user_id: UUID
+    let message_id: UUID?
+    let group_id: UUID?
+    let message_excerpt: String?
+    let reason: String
+    let details: String?
+}
+
+struct ReportRow: Codable, Identifiable {
+    let id: UUID
+    let reporterId: UUID?
+    let reportedUserId: UUID
+    let messageId: UUID?
+    let groupId: UUID?
+    let messageExcerpt: String?
+    let reason: String
+    let details: String?
+    let status: String
+    let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case reporterId = "reporter_id"
+        case reportedUserId = "reported_user_id"
+        case messageId = "message_id"
+        case groupId = "group_id"
+        case messageExcerpt = "message_excerpt"
+        case reason
+        case details
+        case status
+        case createdAt = "created_at"
     }
 }

@@ -1,5 +1,6 @@
 package com.nasrally.nasrally
 
+import android.content.pm.ApplicationInfo
 import android.os.Build
 
 /**
@@ -7,6 +8,11 @@ import android.os.Build
  */
 class AndroidPlatform : Platform {
     override val name: String = "Android ${Build.VERSION.SDK_INT}"
+    override val isDebugBuild: Boolean
+        get() {
+            val ctx = AndroidContextHolder.get() ?: return false
+            return (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        }
 }
 
 /**

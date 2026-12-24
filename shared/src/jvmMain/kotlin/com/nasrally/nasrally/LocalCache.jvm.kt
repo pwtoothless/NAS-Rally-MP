@@ -24,4 +24,12 @@ actual object LocalCache {
     actual fun setLong(key: String, value: Long) {
         prefs.put(key, value.toString())
     }
+
+    actual fun remove(key: String) {
+        prefs.remove(key)
+    }
+
+    actual fun clearAll() {
+        runCatching { prefs.clear() }
+    }
 }

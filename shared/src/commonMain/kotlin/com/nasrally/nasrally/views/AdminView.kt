@@ -43,8 +43,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +61,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -86,21 +89,29 @@ import com.nasrally.nasrally.GroupInsertRow
 import com.nasrally.nasrally.GroupMemberInsert
 import com.nasrally.nasrally.GroupRow
 import com.nasrally.nasrally.GroupUpdateRow
+import com.nasrally.nasrally.Message
 import com.nasrally.nasrally.PersonInfo
 import com.nasrally.nasrally.RallyInsertRow
 import com.nasrally.nasrally.RallyParticipantInsert
 import com.nasrally.nasrally.RallyParticipantRow
 import com.nasrally.nasrally.RallyRequestRow
 import com.nasrally.nasrally.RallyUpdateRow
+import com.nasrally.nasrally.ReportRow
 import com.nasrally.nasrally.SignedWaiverRow
 import com.nasrally.nasrally.Waiver
 import com.nasrally.nasrally.WaiverInsertRow
-import com.nasrally.nasrally.fetchUserIDImageData
+import com.nasrally.nasrally.adminDeleteMessage
+import com.nasrally.nasrally.adminResetUserPassword
+import com.nasrally.nasrally.adminSetUserPrivilege
+import com.nasrally.nasrally.fetchPendingReports
 import com.nasrally.nasrally.getCachedUserIDImageData
-import com.nasrally.nasrally.getProfileImageURL
-import com.nasrally.nasrally.getRallyImageURL
+import com.nasrally.nasrally.resolveReport
 import com.nasrally.nasrally.supabase
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.storage.storage
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.launch
@@ -113,21 +124,32 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalUuidApi::class)
 @Composable
 fun AdminView(person: PersonInfo) {
-    var selectedTab by remember { mutableStateOf(0) } // 0=Users, 1=Rallies, 2=Roles, 3=Approvals
+    if (person.isTestUser) {
+        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text("Admin console is unavailable for Test User.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+
+    var selectedTab by remember { mutableStateOf(0) } // 0=Users, 1=Rallies, 2=Roles, 3=Approvals, 4=Reports
     var users by remember { mutableStateOf<List<AdminProfile>>(emptyList()) }
     var rallies by remember { mutableStateOf<List<DatabaseRally>>(emptyList()) }
     var participants by remember { mutableStateOf<List<RallyParticipantRow>>(emptyList()) }
     var requests by remember { mutableStateOf<List<RallyRequestRow>>(emptyList()) }
+    var pendingReports by remember { mutableStateOf<List<ReportRow>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
     var selectedRally by remember { mutableStateOf<DatabaseRally?>(null) }
     var editingRally by remember { mutableStateOf<DatabaseRally?>(null) }
+    var rallyPendingDelete by remember { mutableStateOf<DatabaseRally?>(null) }
     var showCreateRallyDialog by remember { mutableStateOf(false) }
     var selectedUserForRole by remember { mutableStateOf<AdminProfile?>(null) }
     var selectedUserForApproval by remember { mutableStateOf<AdminProfile?>(null) }
     var selectedUserForProfile by remember { mutableStateOf<AdminProfile?>(null) }
     var userToDeleteStep1 by remember { mutableStateOf<AdminProfile?>(null) }
     var userToDeleteStep2 by remember { mutableStateOf<AdminProfile?>(null) }
+    var passwordResetResult by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var adminActionError by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -139,6 +161,7 @@ fun AdminView(person: PersonInfo) {
                 rallies = supabase.from("rallies").select().decodeList<DatabaseRally>()
                 participants = supabase.from("rally_participants").select().decodeList<RallyParticipantRow>()
                 requests = supabase.from("rally_requests").select().decodeList<RallyRequestRow>()
+                pendingReports = fetchPendingReports()
             } catch (e: Exception) {
                 println("Error loading admin data: ${e.message}")
             } finally {
@@ -155,16 +178,21 @@ fun AdminView(person: PersonInfo) {
         scope.launch {
             isLoading = true
             try {
-                // 1. Delete signed waivers for this rally's waivers
                 val waiverRows: List<Waiver> = try {
                     supabase.from("waivers").select { filter { eq("rally_id", rally.id) } }.decodeList()
-                } catch (e: Exception) { emptyList() }
+                } catch (_: Exception) { emptyList() }
 
                 for (w in waiverRows) {
                     try { supabase.from("signed_waivers").delete { filter { eq("waiver_id", w.id) } } } catch (_: Exception) {}
                 }
 
-                // 2. Delete waivers, messages, group members, requests, participants, rallies, groups
+                val rallyMessages: List<Message> = try {
+                    supabase.from("messages").select { filter { eq("group_id", rally.id) } }.decodeList()
+                } catch (_: Exception) { emptyList() }
+                for (msg in rallyMessages) {
+                    try { supabase.from("read_receipts").delete { filter { eq("message_id", msg.id) } } } catch (_: Exception) {}
+                }
+
                 try { supabase.from("waivers").delete { filter { eq("rally_id", rally.id) } } } catch (_: Exception) {}
                 try { supabase.from("messages").delete { filter { eq("group_id", rally.id) } } } catch (_: Exception) {}
                 try { supabase.from("group_members").delete { filter { eq("group_id", rally.id) } } } catch (_: Exception) {}
@@ -172,6 +200,7 @@ fun AdminView(person: PersonInfo) {
                 try { supabase.from("rally_participants").delete { filter { eq("rally_id", rally.id) } } } catch (_: Exception) {}
                 try { supabase.from("rallies").delete { filter { eq("id", rally.id) } } } catch (_: Exception) {}
                 try { supabase.from("groups").delete { filter { eq("id", rally.id) } } } catch (_: Exception) {}
+                try { supabase.storage.from("RallyLogos").delete("${rally.name}.png") } catch (_: Exception) {}
 
                 loadData()
             } catch (e: Exception) {
@@ -191,10 +220,11 @@ fun AdminView(person: PersonInfo) {
         )
 
         TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Users") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Rallies") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Roles") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Approvals") })
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Users", fontSize = 12.sp) })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Rallies", fontSize = 12.sp) })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Roles", fontSize = 12.sp) })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Approvals", fontSize = 12.sp) })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Reports (${pendingReports.size})", fontSize = 12.sp) })
         }
 
         Box(
@@ -211,6 +241,13 @@ fun AdminView(person: PersonInfo) {
                     0 -> UsersTabView(
                         users = users,
                         onSelectUser = { selectedUserForProfile = it },
+                        onResetPassword = { target ->
+                            scope.launch {
+                                adminResetUserPassword(target.id)
+                                    .onSuccess { tempPw -> passwordResetResult = target.name to tempPw }
+                                    .onFailure { err -> adminActionError = err.message ?: "Failed to reset password." }
+                            }
+                        },
                         onInitiateDelete = { userToDeleteStep1 = it }
                     )
                     1 -> RalliesTabView(
@@ -218,11 +255,11 @@ fun AdminView(person: PersonInfo) {
                         participants = participants,
                         onSelectRally = { selectedRally = it },
                         onEditRally = { editingRally = it },
-                        onDeleteRally = deleteRally,
+                        onDeleteRally = { rallyPendingDelete = it },
                         onCreateRally = { showCreateRallyDialog = true }
                     )
                     2 -> RolesTabView(
-                        users = users,
+                        users = users.filter { it.privligeLevel != "Removed" },
                         onSelectUser = { selectedUserForRole = it }
                     )
                     3 -> ApprovalsTabView(
@@ -230,9 +267,81 @@ fun AdminView(person: PersonInfo) {
                         users = users,
                         onSelectUser = { selectedUserForApproval = it }
                     )
+                    4 -> ReportsTabView(
+                        reports = pendingReports,
+                        users = users,
+                        onDeleteMessageAndResolve = { report ->
+                            scope.launch {
+                                report.messageId?.let { adminDeleteMessage(it) }
+                                resolveReport(report.id, "resolved", person.id)
+                                loadData()
+                            }
+                        },
+                        onSuspendUserAndResolve = { report ->
+                            scope.launch {
+                                report.messageId?.let { adminDeleteMessage(it) }
+                                adminSetUserPrivilege(report.reportedUserId, "Suspended")
+                                resolveReport(report.id, "resolved", person.id)
+                                loadData()
+                            }
+                        },
+                        onDismissReport = { report ->
+                            scope.launch {
+                                resolveReport(report.id, "dismissed", person.id)
+                                loadData()
+                            }
+                        }
+                    )
                 }
             }
         }
+    }
+
+    rallyPendingDelete?.let { rally ->
+        AlertDialog(
+            onDismissRequest = { rallyPendingDelete = null },
+            title = { Text("Delete ${rally.name}?") },
+            text = { Text("This will permanently delete this rally, its chat messages, participants, and waivers. This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = rally
+                        rallyPendingDelete = null
+                        deleteRally(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete Rally")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rallyPendingDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    passwordResetResult?.let { (userName, tempPw) ->
+        AlertDialog(
+            onDismissRequest = { passwordResetResult = null },
+            title = { Text("Temporary Password Set") },
+            text = {
+                Text("Temporary password for $userName:\n\n$tempPw\n\nShare this securely with the verified user and instruct them to change it in Settings.")
+            },
+            confirmButton = {
+                Button(onClick = { passwordResetResult = null }) { Text("Done") }
+            }
+        )
+    }
+
+    adminActionError?.let { err ->
+        AlertDialog(
+            onDismissRequest = { adminActionError = null },
+            title = { Text("Admin Action Error") },
+            text = { Text(err) },
+            confirmButton = {
+                Button(onClick = { adminActionError = null }) { Text("OK") }
+            }
+        )
     }
 
     if (showCreateRallyDialog) {
@@ -356,6 +465,7 @@ fun AdminView(person: PersonInfo) {
 private fun UsersTabView(
     users: List<AdminProfile>,
     onSelectUser: (AdminProfile) -> Unit,
+    onResetPassword: (AdminProfile) -> Unit,
     onInitiateDelete: (AdminProfile) -> Unit
 ) {
     val activeUsers = remember(users) { users.filter { it.privligeLevel != "Removed" } }
@@ -473,6 +583,14 @@ private fun UsersTabView(
                                         onClick = {
                                             menuExpanded = false
                                             onSelectUser(user)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Reset Password") },
+                                        leadingIcon = { Icon(Icons.Default.Security, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onResetPassword(user)
                                         }
                                     )
                                     DropdownMenuItem(
@@ -689,7 +807,7 @@ private fun ApprovalsTabView(
     }
 }
 
-@OptIn(ExperimentalUuidApi::class)
+@OptIn(ExperimentalUuidApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun CreateRallyDialog(
     adminPerson: PersonInfo,
@@ -702,6 +820,9 @@ private fun CreateRallyDialog(
     var eventStart by remember { mutableStateOf("2026-06-01") }
     var eventEnd by remember { mutableStateOf("2026-06-03") }
     var logoUrl by remember { mutableStateOf("") }
+    var selectedLogoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var showStartPicker by remember { mutableStateOf(false) }
+    var showEndPicker by remember { mutableStateOf(false) }
 
     var includeWaiver by remember { mutableStateOf(true) }
     var waiverName by remember { mutableStateOf("") }
@@ -710,6 +831,9 @@ private fun CreateRallyDialog(
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val pickLogo = rememberImagePicker(source = ImageSource.GALLERY) { bytes ->
+        selectedLogoBytes = bytes
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -757,29 +881,39 @@ private fun CreateRallyDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = eventStart,
-                        onValueChange = { eventStart = it },
-                        label = { Text("Start (YYYY-MM-DD)") },
+                    OutlinedButton(
+                        onClick = { showStartPicker = true },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text("Start: $eventStart", fontSize = 12.sp)
+                    }
 
-                    OutlinedTextField(
-                        value = eventEnd,
-                        onValueChange = { eventEnd = it },
-                        label = { Text("End (YYYY-MM-DD)") },
+                    OutlinedButton(
+                        onClick = { showEndPicker = true },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text("End: $eventEnd", fontSize = 12.sp)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
-                    value = logoUrl,
-                    onValueChange = { logoUrl = it },
-                    label = { Text("Rally Logo / Image URL") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = { pickLogo() }) {
+                        Text(if (selectedLogoBytes == null) "Pick Logo Image" else "Logo Selected ✓", fontSize = 12.sp)
+                    }
+                    OutlinedTextField(
+                        value = logoUrl,
+                        onValueChange = { logoUrl = it },
+                        label = { Text("Or Logo URL") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider()
@@ -831,10 +965,19 @@ private fun CreateRallyDialog(
                         onClick = {
                             val trimmedName = name.trim()
                             if (trimmedName.isBlank()) return@Button
+                            if (eventEnd < eventStart) {
+                                errorMessage = "End date must be on or after start date."
+                                return@Button
+                            }
                             isSaving = true
                             errorMessage = ""
                             scope.launch {
                                 try {
+                                    selectedLogoBytes?.let { bytes ->
+                                        supabase.storage.from("RallyLogos").upload("$trimmedName.png", bytes) {
+                                            upsert = true
+                                        }
+                                    }
                                     val rallyId = Uuid.random().toString()
                                     val costVal = eventCost.replace("$", "").trim().toDoubleOrNull()
 
@@ -895,8 +1038,45 @@ private fun CreateRallyDialog(
             }
         }
     }
+
+    if (showStartPicker) {
+        val state = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showStartPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        eventStart = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).date.toString()
+                    }
+                    showStartPicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartPicker = false }) { Text("Cancel") }
+            }
+        ) { DatePicker(state = state) }
+    }
+
+    if (showEndPicker) {
+        val state = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showEndPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        eventEnd = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).date.toString()
+                    }
+                    showEndPicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndPicker = false }) { Text("Cancel") }
+            }
+        ) { DatePicker(state = state) }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditRallyDialog(
     rally: DatabaseRally,
@@ -909,10 +1089,16 @@ private fun EditRallyDialog(
     var eventStart by remember { mutableStateOf(rally.eventStart ?: "") }
     var eventEnd by remember { mutableStateOf(rally.eventEnd ?: "") }
     var logoUrl by remember { mutableStateOf(rally.eventImage ?: "") }
+    var selectedLogoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var showStartPicker by remember { mutableStateOf(false) }
+    var showEndPicker by remember { mutableStateOf(false) }
 
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val pickLogo = rememberImagePicker(source = ImageSource.GALLERY) { bytes ->
+        selectedLogoBytes = bytes
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -960,29 +1146,39 @@ private fun EditRallyDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = eventStart,
-                        onValueChange = { eventStart = it },
-                        label = { Text("Start Date") },
+                    OutlinedButton(
+                        onClick = { showStartPicker = true },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text(if (eventStart.isBlank()) "Start Date" else "Start: $eventStart", fontSize = 12.sp)
+                    }
 
-                    OutlinedTextField(
-                        value = eventEnd,
-                        onValueChange = { eventEnd = it },
-                        label = { Text("End Date") },
+                    OutlinedButton(
+                        onClick = { showEndPicker = true },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text(if (eventEnd.isBlank()) "End Date" else "End: $eventEnd", fontSize = 12.sp)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
-                    value = logoUrl,
-                    onValueChange = { logoUrl = it },
-                    label = { Text("Logo / Image URL") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = { pickLogo() }) {
+                        Text(if (selectedLogoBytes == null) "Pick Logo" else "Logo Selected ✓", fontSize = 12.sp)
+                    }
+                    OutlinedTextField(
+                        value = logoUrl,
+                        onValueChange = { logoUrl = it },
+                        label = { Text("Logo / Image URL") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 if (errorMessage.isNotBlank()) {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -1001,10 +1197,19 @@ private fun EditRallyDialog(
                         onClick = {
                             val trimmedName = name.trim()
                             if (trimmedName.isBlank()) return@Button
+                            if (eventStart.isNotBlank() && eventEnd.isNotBlank() && eventEnd < eventStart) {
+                                errorMessage = "End date must be on or after start date."
+                                return@Button
+                            }
                             isSaving = true
                             errorMessage = ""
                             scope.launch {
                                 try {
+                                    selectedLogoBytes?.let { bytes ->
+                                        supabase.storage.from("RallyLogos").upload("$trimmedName.png", bytes) {
+                                            upsert = true
+                                        }
+                                    }
                                     val costVal = eventCost.replace("$", "").trim().toDoubleOrNull()
                                     val updateRow = RallyUpdateRow(
                                         name = trimmedName,
@@ -1041,6 +1246,42 @@ private fun EditRallyDialog(
                 }
             }
         }
+    }
+
+    if (showStartPicker) {
+        val state = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showStartPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        eventStart = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).date.toString()
+                    }
+                    showStartPicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartPicker = false }) { Text("Cancel") }
+            }
+        ) { DatePicker(state = state) }
+    }
+
+    if (showEndPicker) {
+        val state = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showEndPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        eventEnd = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).date.toString()
+                    }
+                    showEndPicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndPicker = false }) { Text("Cancel") }
+            }
+        ) { DatePicker(state = state) }
     }
 }
 
@@ -1117,7 +1358,7 @@ private fun RallyAdminDialog(
     }
 
     val eligibleUsers = remember(allUsers, attendeeIds) {
-        allUsers.filter { !attendeeIds.contains(it.id) }
+        allUsers.filter { !attendeeIds.contains(it.id) && it.privligeLevel != "Removed" }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1492,10 +1733,14 @@ private fun ApprovalAdminDialog(
                                                 .upsert(RallyParticipantInsert(user.id, req.rallyId))
 
                                             if (rally != null) {
-                                                val groups = supabase.from("groups")
+                                                val byId = supabase.from("groups")
+                                                    .select { filter { eq("id", rally.id) } }
+                                                    .decodeList<GroupRow>()
+                                                val targetGroup = byId.firstOrNull() ?: supabase.from("groups")
                                                     .select { filter { eq("name", rally.name) } }
                                                     .decodeList<GroupRow>()
-                                                groups.firstOrNull()?.let { group ->
+                                                    .firstOrNull()
+                                                targetGroup?.let { group ->
                                                     supabase.from("group_members")
                                                         .upsert(GroupMemberInsert(groupId = group.id, userId = user.id))
                                                 }
@@ -1535,8 +1780,12 @@ private fun ApprovalAdminDialog(
                                     try {
                                         supabase.from("rally_participants").upsert(RallyParticipantInsert(user.id, req.rallyId))
                                         if (rally != null) {
-                                            val groups = supabase.from("groups").select { filter { eq("name", rally.name) } }.decodeList<GroupRow>()
-                                            groups.firstOrNull()?.let { group ->
+                                            val byId = supabase.from("groups").select { filter { eq("id", rally.id) } }.decodeList<GroupRow>()
+                                            val targetGroup = byId.firstOrNull() ?: supabase.from("groups")
+                                                .select { filter { eq("name", rally.name) } }
+                                                .decodeList<GroupRow>()
+                                                .firstOrNull()
+                                            targetGroup?.let { group ->
                                                 supabase.from("group_members").upsert(GroupMemberInsert(groupId = group.id, userId = user.id))
                                             }
                                         }
@@ -1661,9 +1910,7 @@ fun UserProfileDetailDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(180.dp)
-                            .rotate(90f)
                             .clip(RoundedCornerShape(12.dp)),
-
                         contentScale = ContentScale.Fit
                     )
                 } else {
@@ -1683,6 +1930,93 @@ fun UserProfileDetailDialog(
 
                 Button(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
                     Text("Close")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportsTabView(
+    reports: List<ReportRow>,
+    users: List<AdminProfile>,
+    onDeleteMessageAndResolve: (ReportRow) -> Unit,
+    onSuspendUserAndResolve: (ReportRow) -> Unit,
+    onDismissReport: (ReportRow) -> Unit
+) {
+    val userMap = remember(users) { users.associateBy { it.id } }
+
+    if (reports.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "No pending moderation reports.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    } else {
+        LazyColumn(modifier = Modifier.padding(16.dp)) {
+            items(reports, key = { it.id }) { report ->
+                val reportedName = userMap[report.reportedUserId]?.name ?: report.reportedUserId
+                val reporterName = report.reporterId?.let { userMap[it]?.name ?: it } ?: "User"
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Reported User: $reportedName",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = "Reason: ${report.reason} (by $reporterName)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        report.messageExcerpt?.takeIf { it.isNotBlank() }?.let { excerpt ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "\"$excerpt\"",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        report.details?.takeIf { it.isNotBlank() }?.let { details ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Notes: $details",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (report.messageId != null) {
+                                OutlinedButton(
+                                    onClick = { onDeleteMessageAndResolve(report) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Delete Msg", fontSize = 11.sp)
+                                }
+                            }
+                            Button(
+                                onClick = { onSuspendUserAndResolve(report) },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Suspend User", fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { onDismissReport(report) }) {
+                                Text("Dismiss", fontSize = 11.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

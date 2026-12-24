@@ -23,4 +23,14 @@ expect object LocalCache {
      * Stores a long integer [value] under [key].
      */
     fun setLong(key: String, value: Long)
+
+    /**
+     * Removes a single preference entry.
+     */
+    fun remove(key: String)
+
+    /**
+     * Clears all stored preferences for this app namespace.
+     */
+    fun clearAll()
 }

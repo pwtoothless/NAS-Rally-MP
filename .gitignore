@@ -21,5 +21,17 @@ captures
 node_modules/
 GoogleService-Info.plist
 google-services.json
-build.gradle.kts
 Secrets.xcconfig
+
+# Release signing keys, certificates, and environment secrets
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/

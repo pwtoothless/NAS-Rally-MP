@@ -1,5 +1,6 @@
 package com.nasrally.nasrally
 
+import platform.Foundation.NSBundle
 import platform.Foundation.NSUserDefaults
 
 /**
@@ -23,5 +24,16 @@ actual object LocalCache {
 
     actual fun setLong(key: String, value: Long) {
         defaults.setInteger(value, forKey = key)
+    }
+
+    actual fun remove(key: String) {
+        defaults.removeObjectForKey(key)
+    }
+
+    actual fun clearAll() {
+        val bundleId = NSBundle.mainBundle.bundleIdentifier
+        if (bundleId != null) {
+            defaults.removePersistentDomainForName(bundleId)
+        }
     }
 }

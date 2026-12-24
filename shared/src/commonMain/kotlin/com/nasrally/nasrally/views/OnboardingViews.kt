@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -24,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,14 +37,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nasrally.nasrally.LegalLinks
 import com.nasrally.nasrally.PersonInfo
+import com.nasrally.nasrally.ProfanityFilter
 import com.nasrally.nasrally.updateProfile
 import com.nasrally.nasrally.updateTOS
+import com.nasrally.nasrally.uploadProfileImage
 import kotlinx.coroutines.launch
 
 /**
@@ -67,39 +77,41 @@ fun OnboardingFlowContainer(
     var step by remember { mutableStateOf(OnboardingStep.TOS) }
     var currentPerson by remember { mutableStateOf(person) }
 
-    when (step) {
-        OnboardingStep.TOS -> {
-            TOSView(person = currentPerson) {
-                currentPerson = currentPerson.copy(tos = true)
-                step = OnboardingStep.ONBOARDING
-            }
-        }
-        OnboardingStep.ONBOARDING -> {
-            OnboardingView(person = currentPerson) { updated ->
-                currentPerson = updated
-                step = OnboardingStep.ID_PROMPT
-            }
-        }
-        OnboardingStep.ID_PROMPT -> {
-            IDPromptView(
-                onProvideIDNow = {
-                    step = OnboardingStep.ID_UPLOAD
-                },
-                onSkip = {
+    Box(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+        when (step) {
+            OnboardingStep.TOS -> {
+                TOSView(person = currentPerson) {
                     currentPerson = currentPerson.copy(tos = true)
-                    onComplete(currentPerson)
+                    step = OnboardingStep.ONBOARDING
                 }
-            )
-        }
-        OnboardingStep.ID_UPLOAD -> {
-            IDView(
-                person = currentPerson,
-                isOnboarding = true,
-                onComplete = {
-                    currentPerson = currentPerson.copy(tos = true)
-                    onComplete(currentPerson)
+            }
+            OnboardingStep.ONBOARDING -> {
+                OnboardingView(person = currentPerson) { updated ->
+                    currentPerson = updated
+                    step = OnboardingStep.ID_PROMPT
                 }
-            )
+            }
+            OnboardingStep.ID_PROMPT -> {
+                IDPromptView(
+                    onProvideIDNow = {
+                        step = OnboardingStep.ID_UPLOAD
+                    },
+                    onSkip = {
+                        currentPerson = currentPerson.copy(tos = true)
+                        onComplete(currentPerson)
+                    }
+                )
+            }
+            OnboardingStep.ID_UPLOAD -> {
+                IDView(
+                    person = currentPerson,
+                    isOnboarding = true,
+                    onComplete = {
+                        currentPerson = currentPerson.copy(tos = true)
+                        onComplete(currentPerson)
+                    }
+                )
+            }
         }
     }
 }
@@ -111,6 +123,7 @@ fun TOSView(
 ) {
     var showDeclineAlert by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
 
     Column(
         modifier = Modifier
@@ -135,12 +148,11 @@ fun TOSView(
         ) {
             Text(
                 text = """
-                Welcome to the NAS-Rally App. By using this application, you agree to comply with and be bound by the following Terms of Service. If you do not agree to these terms, please do not use the app.
+                Welcome to the NAS-Rally App. By using this application, you confirm that you are at least 16 years old and agree to comply with these Terms of Service and our Privacy Policy. If you do not agree, please do not use the app.
 
-                1. Code of Conduct
-                To maintain a safe and welcoming environment, all users must adhere to the following behavioral standards:
-                Respect the Community: Treat all fellow users and community members with respect. Harassment, discrimination, hate speech, and abusive behavior will not be tolerated.
-                Respect the Admins: Application administrators and event organizers dedicate their time to maintaining this platform. Users are expected to follow administrative instructions, respect their decisions, and communicate constructively.
+                1. Zero-Tolerance Code of Conduct & UGC Policy
+                NAS Rally maintains zero tolerance for objectionable content or abusive users. Harassment, hate speech, threats, discrimination, sexually explicit content, spam, or abusive behavior in chats or profiles will not be tolerated. Users can report offending messages or users and block abusive users immediately in-app. Administrators may remove content and suspend or terminate violating accounts without prior notice. Report abuse directly to ${LegalLinks.SUPPORT_EMAIL}.
+
                 Respect the Road: Users must treat all roads, trails, and physical environments with respect. Do not engage in activities that cause unnecessary damage to public or private property, local infrastructure, or the natural environment.
 
                 2. Compliance with Laws and Regulations
@@ -163,7 +175,18 @@ fun TOSView(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            TextButton(onClick = { uriHandler.openUri(LegalLinks.PRIVACY_POLICY_URL) }) {
+                Text("Read Privacy Policy", fontSize = 13.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -210,7 +233,13 @@ fun OnboardingView(
     var instaHandleInput by remember { mutableStateOf(person.instaHandle) }
     var carModelInput by remember { mutableStateOf(person.carModel) }
     var bioInput by remember { mutableStateOf(person.bio) }
+    var profilePhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val pickPhoto = rememberImagePicker(source = ImageSource.GALLERY) { bytes ->
+        profilePhotoBytes = bytes
+    }
 
     LaunchedEffect(person) {
         val parts = person.name.split(" ", limit = 2)
@@ -244,18 +273,45 @@ fun OnboardingView(
 
         Spacer(modifier = Modifier.height(20.dp))
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (profilePhotoBytes != null) {
+                AsyncImage(
+                    byteArray = profilePhotoBytes,
+                    contentDescription = "Selected profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(64.dp).clip(CircleShape)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(64.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            OutlinedButton(onClick = { pickPhoto() }) {
+                Text(if (profilePhotoBytes == null) "Add Profile Photo (Optional)" else "Change Photo")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = firstNameInput,
                 onValueChange = { firstNameInput = it },
-                label = { Text("First Name") },
+                label = { Text("First Name *") },
                 modifier = Modifier.weight(1f),
                 singleLine = true
             )
             OutlinedTextField(
                 value = lastNameInput,
                 onValueChange = { lastNameInput = it },
-                label = { Text("Last Name") },
+                label = { Text("Last Name *") },
                 modifier = Modifier.weight(1f),
                 singleLine = true
             )
@@ -266,7 +322,7 @@ fun OnboardingView(
         OutlinedTextField(
             value = phoneNumberInput,
             onValueChange = { phoneNumberInput = it },
-            label = { Text("Phone Number") },
+            label = { Text("Phone Number (Optional)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
@@ -277,7 +333,7 @@ fun OnboardingView(
         OutlinedTextField(
             value = instaHandleInput,
             onValueChange = { instaHandleInput = it },
-            label = { Text("Instagram Handle (No @)") },
+            label = { Text("Instagram Handle (Optional, No @)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
@@ -287,7 +343,7 @@ fun OnboardingView(
         OutlinedTextField(
             value = carModelInput,
             onValueChange = { carModelInput = it },
-            label = { Text("Car Model") },
+            label = { Text("Car Model (Optional)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
@@ -297,34 +353,61 @@ fun OnboardingView(
         OutlinedTextField(
             value = bioInput,
             onValueChange = { bioInput = it },
-            label = { Text("Bio - Short Description of Yourself") },
+            label = { Text("Bio (Optional)") },
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        validationError?.let { err ->
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         Button(
             onClick = {
-                val fullName = listOf(firstNameInput, lastNameInput).filter { it.isNotBlank() }.joinToString(" ").ifBlank { person.name }
+                val fullName = listOf(firstNameInput.trim(), lastNameInput.trim()).filter { it.isNotBlank() }.joinToString(" ").ifBlank { person.name }
+                if (firstNameInput.isBlank() && person.name.isBlank()) {
+                    validationError = "Please enter your first name."
+                    return@Button
+                }
+                if (ProfanityFilter.containsObjectionableContent(fullName) ||
+                    ProfanityFilter.containsObjectionableContent(bioInput) ||
+                    ProfanityFilter.containsObjectionableContent(instaHandleInput) ||
+                    ProfanityFilter.containsObjectionableContent(carModelInput)
+                ) {
+                    validationError = "Profile text contains objectionable content."
+                    return@Button
+                }
+                validationError = null
+                isSaving = true
                 val updated = person.copy(
                     name = fullName,
-                    phoneNumber = phoneNumberInput,
-                    instaHandle = instaHandleInput,
-                    carModel = carModelInput,
-                    bio = bioInput
+                    phoneNumber = phoneNumberInput.trim(),
+                    instaHandle = instaHandleInput.trim(),
+                    carModel = carModelInput.trim(),
+                    bio = bioInput.trim()
                 )
                 scope.launch {
                     try {
                         updateProfile(updated)
-                    } catch (_: Exception) {}
-                    onComplete(updated)
+                        profilePhotoBytes?.let { bytes ->
+                            uploadProfileImage(updated.id, bytes)
+                        }
+                        onComplete(updated)
+                    } catch (e: Exception) {
+                        validationError = e.message ?: "Failed to save profile."
+                    } finally {
+                        isSaving = false
+                    }
                 }
             },
+            enabled = !isSaving,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
         ) {
-            Text("Done", fontWeight = FontWeight.Bold)
+            Text(if (isSaving) "Saving..." else "Done", fontWeight = FontWeight.Bold)
         }
     }
 }

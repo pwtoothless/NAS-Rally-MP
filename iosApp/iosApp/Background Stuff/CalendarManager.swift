@@ -5,39 +5,50 @@
 
 import Foundation
 import EventKit
-import UIKit
 
-/// EventKit wrapper for adding rally events to native iOS System Calendar.
+/// EventKit wrapper for adding rally events to native iOS System Calendar using write-only access.
 class CalendarManager {
     static let shared = CalendarManager()
     private let eventStore = EKEventStore()
 
     private init() {}
 
-    func addEventToCalendar(title: String, description: String, startDateStr: String?, endDateStr: String?) {
+    func addEventToCalendar(
+        title: String,
+        description: String,
+        startDateStr: String?,
+        endDateStr: String?,
+        completion: ((Bool, String) -> Void)? = nil
+    ) {
         let saveAction = { [weak self] in
             guard let self = self else { return }
-            
+
             let event = EKEvent(eventStore: self.eventStore)
             event.title = title
             event.notes = description.isEmpty ? "NAS Rally Event: \(title)" : description
             event.calendar = self.eventStore.defaultCalendarForNewEvents
 
-            let formatter = ISO8601DateFormatter()
+            let isoFormatter = ISO8601DateFormatter()
+            let dateOnlyFormatter = DateFormatter()
+            dateOnlyFormatter.dateFormat = "yyyy-MM-dd"
+            dateOnlyFormatter.timeZone = TimeZone.current
+
             let now = Date()
-            let startDate = startDateStr.flatMap { formatter.date(from: $0) } ?? now
-            let endDate = endDateStr.flatMap { formatter.date(from: $0) } ?? startDate.addingTimeInterval(3600 * 4)
+            let startDate = startDateStr.flatMap { isoFormatter.date(from: $0) ?? dateOnlyFormatter.date(from: $0) } ?? now
+            let endDate = endDateStr.flatMap { isoFormatter.date(from: $0) ?? dateOnlyFormatter.date(from: $0) } ?? startDate.addingTimeInterval(3600 * 4)
 
             event.startDate = startDate
-            event.endDate = endDate
+            event.endDate = endDate >= startDate ? endDate : startDate.addingTimeInterval(3600 * 4)
 
             do {
                 try self.eventStore.save(event, span: .thisEvent)
                 DispatchQueue.main.async {
-                    print("Event successfully added to iOS Calendar: \(title)")
+                    completion?(true, "Event added to your Calendar.")
                 }
             } catch {
-                print("Failed to save calendar event: \(error)")
+                DispatchQueue.main.async {
+                    completion?(false, "Failed to save event: \(error.localizedDescription)")
+                }
             }
         }
 
@@ -46,14 +57,8 @@ class CalendarManager {
                 if granted && error == nil {
                     saveAction()
                 } else {
-                    print("Calendar write-only access denied or error: \(String(describing: error))")
-                    // Fallback to full access request if write-only fails
-                    self.eventStore.requestFullAccessToEvents { fullGranted, fullError in
-                        if fullGranted && fullError == nil {
-                            saveAction()
-                        } else {
-                            print("Calendar full access denied or error: \(String(describing: fullError))")
-                        }
+                    DispatchQueue.main.async {
+                        completion?(false, "Calendar write permission denied. Enable Calendar access in iOS Settings to save events.")
                     }
                 }
             }
@@ -62,7 +67,9 @@ class CalendarManager {
                 if granted && error == nil {
                     saveAction()
                 } else {
-                    print("Calendar access denied or error: \(String(describing: error))")
+                    DispatchQueue.main.async {
+                        completion?(false, "Calendar access denied. Enable Calendar access in iOS Settings.")
+                    }
                 }
             }
         }

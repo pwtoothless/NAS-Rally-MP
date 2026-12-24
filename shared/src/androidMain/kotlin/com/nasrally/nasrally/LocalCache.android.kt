@@ -1,6 +1,5 @@
 package com.nasrally.nasrally
 
-import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import java.util.prefs.Preferences
@@ -10,14 +9,7 @@ import java.util.prefs.Preferences
  */
 actual object LocalCache {
     private val sharedPrefs: SharedPreferences? by lazy {
-        try {
-            val activityThreadClass = Class.forName("android.app.ActivityThread")
-            val method = activityThreadClass.getMethod("currentApplication")
-            val app = method.invoke(null) as? Application
-            app?.getSharedPreferences("nasrally_cache", Context.MODE_PRIVATE)
-        } catch (_: Exception) {
-            null
-        }
+        AndroidContextHolder.get()?.getSharedPreferences("nasrally_cache", Context.MODE_PRIVATE)
     }
 
     private val fallbackPrefs by lazy {
@@ -65,5 +57,22 @@ actual object LocalCache {
             fallbackPrefs?.put(key, value.toString())
         }
     }
-}
 
+    actual fun remove(key: String) {
+        val sp = sharedPrefs
+        if (sp != null) {
+            sp.edit().remove(key).apply()
+        } else {
+            fallbackPrefs?.remove(key)
+        }
+    }
+
+    actual fun clearAll() {
+        val sp = sharedPrefs
+        if (sp != null) {
+            sp.edit().clear().apply()
+        } else {
+            runCatching { fallbackPrefs?.clear() }
+        }
+    }
+}

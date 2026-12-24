@@ -5,151 +5,166 @@
 
 import SwiftUI
 import Supabase
+import Shared
 
 struct ChatView: View {
     @Binding var person: PersonInfo
     @State private var availableRallies: [RallyRow] = []
     @State private var selectedRallyID: UUID? = nil
+    @State private var viewModels: [UUID: ChatViewModel] = [:]
+    @State private var blockedUserIds: Set<UUID> = []
     @State private var isSidebarPresented: Bool = false
     @State private var isLoading: Bool = false
-    
+
     struct RallyRow: Codable, Identifiable, Hashable {
         let id: UUID
         let name: String
     }
-    
+
     var body: some View {
-        GeometryReader { geometry in
-            let isPortrait = geometry.size.height > geometry.size.width
-            let sidebarWidth: CGFloat = 320
-            
-            ZStack(alignment: .leading) {
-                if isPortrait {
-                    // MARK: - Portrait Mode
-                    VStack(spacing: 0) {
-                        if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }) {
-                            MessageThreadView(
-                                person: $person,
-                                viewModel: ChatViewModel(client: supabase, groupId: selectedRally.id),
-                                groupName: selectedRally.name,
-                                onChatsTap: {
-                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                        isSidebarPresented.toggle()
+        Group {
+            if person.isTestUser {
+                ContentUnavailableView(
+                    "Test User",
+                    systemImage: "bubble.left.and.bubble.right",
+                    description: Text("Group chat is unavailable while using the local test profile.")
+                )
+            } else {
+                GeometryReader { geometry in
+                    let isPortrait = geometry.size.height > geometry.size.width
+                    let sidebarWidth: CGFloat = 320
+
+                    ZStack(alignment: .leading) {
+                        if isPortrait {
+                            VStack(spacing: 0) {
+                                if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }),
+                                   let vm = viewModels[selectedRally.id] {
+                                    MessageThreadView(
+                                        person: $person,
+                                        viewModel: vm,
+                                        groupName: selectedRally.name,
+                                        blockedUserIds: $blockedUserIds,
+                                        onChatsTap: {
+                                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                                isSidebarPresented.toggle()
+                                            }
+                                        }
+                                    )
+                                    .id(selectedRally.id)
+                                } else {
+                                    HStack {
+                                        Button(action: {
+                                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                                isSidebarPresented.toggle()
+                                            }
+                                        }) {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: "sidebar.left")
+                                                    .font(.system(size: 14, weight: .semibold))
+                                                Text("Chats")
+                                                    .font(.system(size: 14, weight: .semibold))
+                                            }
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 8)
+                                            .background {
+                                                Color.clear.glassEffectCompat(in: Capsule())
+                                            }
+                                            .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
+                                        }
+                                        .padding(.leading, 16)
+                                        .padding(.top, 12)
+
+                                        Spacer()
                                     }
+
+                                    ContentUnavailableView(
+                                        "Select a Chat",
+                                        systemImage: "bubble.left.and.bubble.right",
+                                        description: Text("Tap 'Chats' in the top left to open conversations.")
+                                    )
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                            )
-                            .id(selectedRally.id)
+                            }
+
+                            if isSidebarPresented {
+                                Color.black.opacity(0.35)
+                                    .ignoresSafeArea()
+                                    .onTapGesture {
+                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                            isSidebarPresented = false
+                                        }
+                                    }
+                                    .transition(.opacity)
+
+                                ChatSidebarView(
+                                    availableRallies: availableRallies,
+                                    selectedRallyID: $selectedRallyID,
+                                    isLoading: isLoading,
+                                    themeColor: person.themeColor,
+                                    onSelect: {
+                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                            isSidebarPresented = false
+                                        }
+                                    }
+                                )
+                                .frame(width: min(sidebarWidth, geometry.size.width * 0.85))
+                                .shadow(color: .black.opacity(0.25), radius: 10, x: 5, y: 0)
+                                .transition(.move(edge: .leading))
+                                .zIndex(2)
+                            }
                         } else {
-                            // Top Bar Header for Empty State in Portrait
-                            HStack {
-                                Button(action: {
-                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                        isSidebarPresented.toggle()
+                            HStack(spacing: 0) {
+                                ChatSidebarView(
+                                    availableRallies: availableRallies,
+                                    selectedRallyID: $selectedRallyID,
+                                    isLoading: isLoading,
+                                    themeColor: person.themeColor
+                                )
+                                .frame(width: sidebarWidth)
+
+                                Divider()
+
+                                Group {
+                                    if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }),
+                                       let vm = viewModels[selectedRally.id] {
+                                        MessageThreadView(
+                                            person: $person,
+                                            viewModel: vm,
+                                            groupName: selectedRally.name,
+                                            blockedUserIds: $blockedUserIds,
+                                            onChatsTap: nil
+                                        )
+                                        .id(selectedRally.id)
+                                    } else {
+                                        ContentUnavailableView(
+                                            "Select a Chat",
+                                            systemImage: "bubble.left.and.bubble.right",
+                                            description: Text("Choose a conversation from the left column to start messaging.")
+                                        )
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     }
-                                }) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "sidebar.left")
-                                            .font(.system(size: 14, weight: .semibold))
-                                        Text("Chats")
-                                            .font(.system(size: 14, weight: .semibold))
-                                    }
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background {
-                                        Color.clear.glassEffectCompat(in: Capsule())
-                                    }
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
                                 }
-                                .padding(.leading, 16)
-                                .padding(.top, 12)
-                                
-                                Spacer()
+                                .frame(maxWidth: .infinity)
                             }
-                            
-                            ContentUnavailableView(
-                                "Select a Chat",
-                                systemImage: "bubble.left.and.bubble.right",
-                                description: Text("Tap 'Chats' in the top left to open conversations.")
-                            )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
-                    
-                    // Slide-Over Drawer in Portrait Mode
-                    if isSidebarPresented {
-                        // Dimmed Backdrop
-                        Color.black.opacity(0.35)
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                    isSidebarPresented = false
-                                }
-                            }
-                            .transition(.opacity)
-                        
-                        // Slide-over Sidebar Panel
-                        ChatSidebarView(
-                            availableRallies: availableRallies,
-                            selectedRallyID: $selectedRallyID,
-                            isLoading: isLoading,
-                            themeColor: person.themeColor,
-                            onSelect: {
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                    isSidebarPresented = false
-                                }
-                            }
-                        )
-                        .frame(width: min(sidebarWidth, geometry.size.width * 0.85))
-                        .shadow(color: .black.opacity(0.25), radius: 10, x: 5, y: 0)
-                        .transition(.move(edge: .leading))
-                        .zIndex(2)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.8), value: isSidebarPresented)
+                    .task {
+                        await fetchJoinedRallies(isPortrait: isPortrait)
                     }
-                } else {
-                    // MARK: - Landscape / Desktop Double-Column Mode (Static Left Column)
-                    HStack(spacing: 0) {
-                        // Static Left Chat Column
-                        ChatSidebarView(
-                            availableRallies: availableRallies,
-                            selectedRallyID: $selectedRallyID,
-                            isLoading: isLoading,
-                            themeColor: person.themeColor
-                        )
-                        .frame(width: sidebarWidth)
-                        
-                        Divider()
-                        
-                        // Right Message Thread Column
-                        Group {
-                            if let selectedRally = availableRallies.first(where: { $0.id == selectedRallyID }) {
-                                MessageThreadView(
-                                    person: $person,
-                                    viewModel: ChatViewModel(client: supabase, groupId: selectedRally.id),
-                                    groupName: selectedRally.name,
-                                    onChatsTap: nil
-                                )
-                                .id(selectedRally.id)
-                            } else {
-                                ContentUnavailableView(
-                                    "Select a Chat",
-                                    systemImage: "bubble.left.and.bubble.right",
-                                    description: Text("Choose a conversation from the left column to start messaging.")
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
+                    .onDisappear {
+                        for vm in viewModels.values {
+                            vm.unsubscribe()
                         }
-                        .frame(maxWidth: .infinity)
                     }
                 }
             }
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: isSidebarPresented)
-            .task {
-                await fetchJoinedRallies(isPortrait: isPortrait)
-            }
         }
     }
-    
+
     private func fetchJoinedRallies(isPortrait: Bool) async {
+        guard !person.isTestUser else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -158,15 +173,21 @@ struct ChatView: View {
                 .eq("group_members.user_id", value: person.id.uuidString)
                 .execute()
                 .value
-            
-            self.availableRallies = rows
-            
-            if selectedRallyID == nil, let first = rows.first {
-                selectedRallyID = first.id
-            }
-            
-            if selectedRallyID == nil && isPortrait {
-                isSidebarPresented = true
+
+            let blocked = await fetchBlockedUserIds(for: person.id)
+
+            await MainActor.run {
+                self.blockedUserIds = blocked
+                self.availableRallies = rows
+                for row in rows where self.viewModels[row.id] == nil {
+                    self.viewModels[row.id] = ChatViewModel(client: supabase, groupId: row.id)
+                }
+                if selectedRallyID == nil, let first = rows.first {
+                    selectedRallyID = first.id
+                }
+                if selectedRallyID == nil && isPortrait {
+                    isSidebarPresented = true
+                }
             }
         } catch {
             print("Error loading joined groups: \(error)")
@@ -181,10 +202,9 @@ struct ChatSidebarView: View {
     let isLoading: Bool
     var themeColor: Color = .blue
     var onSelect: (() -> Void)? = nil
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Sidebar Title Header
             HStack {
                 Text("Messages")
                     .font(.title2)
@@ -194,9 +214,9 @@ struct ChatSidebarView: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, 12)
-            
+
             Divider()
-            
+
             if isLoading {
                 VStack {
                     Spacer()
@@ -231,13 +251,13 @@ struct ChatSidebarView: View {
                                         .scaledToFit()
                                         .frame(width: 48, height: 48)
                                         .clipShape(Circle())
-                                    
+
                                     Text(rally.name)
                                         .font(.system(size: 16, weight: isSelected ? .bold : .medium))
                                         .foregroundColor(isSelected ? .primary : .primary.opacity(0.85))
-                                    
+
                                     Spacer()
-                                    
+
                                     if isSelected {
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 14, weight: .bold))
@@ -265,32 +285,44 @@ struct ChatSidebarView: View {
 
 // MARK: - Message Thread View
 struct MessageThreadView: View {
-    @Environment(\.dismiss) private var dismiss
     @Binding var person: PersonInfo
-    @StateObject var viewModel: ChatViewModel
+    @ObservedObject var viewModel: ChatViewModel
+    let groupName: String
+    @Binding var blockedUserIds: Set<UUID>
+    let onChatsTap: (() -> Void)?
+
     @State private var messageInput: String = ""
     @FocusState private var isInputFocused: Bool
     @State private var selectedProfile: PersonInfo? = nil
     @State private var selectedMessageForReceipts: Message? = nil
-    let groupName: String
-    let onChatsTap: (() -> Void)?
-    
-    init(person: Binding<PersonInfo>, viewModel: ChatViewModel, groupName: String, onChatsTap: (() -> Void)? = nil) {
-        self._person = person
-        self._viewModel = StateObject(wrappedValue: viewModel)
-        self.groupName = groupName
-        self.onChatsTap = onChatsTap
+    @State private var messageToReport: Message? = nil
+    @State private var userToReport: PersonInfo? = nil
+    @State private var statusAlertMessage: String? = nil
+
+    var visibleMessages: [Message] {
+        viewModel.messages.filter { !blockedUserIds.contains($0.senderId) }
     }
-    
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(viewModel.messages.reversed()) { message in
+                    if viewModel.canLoadMore && !visibleMessages.isEmpty {
+                        Button("Load Older Messages") {
+                            Task {
+                                await viewModel.loadMessages(isRefresh: false, currentUserId: person.id)
+                            }
+                        }
+                        .font(.caption)
+                        .buttonStyle(.bordered)
+                        .padding(.vertical, 6)
+                    }
+
+                    ForEach(visibleMessages.reversed()) { message in
                         let senderProfile = viewModel.profilesMap[message.senderId]
                         let receipts = viewModel.readReceipts[message.id] ?? []
                         let totalMembers = viewModel.groupMembers.count
-                        
+
                         MessageBubble(
                             message: message,
                             isCurrentUser: message.senderId == person.id,
@@ -313,12 +345,22 @@ struct MessageThreadView: View {
                             },
                             onReceiptTap: {
                                 selectedMessageForReceipts = message
+                            },
+                            onReportMessage: {
+                                messageToReport = message
+                            },
+                            onBlockUser: {
+                                Task {
+                                    if await blockUser(blockerId: person.id, blockedId: message.senderId) {
+                                        blockedUserIds.insert(message.senderId)
+                                        statusAlertMessage = "User blocked. Their messages are now hidden."
+                                    }
+                                }
                             }
                         )
                         .id(message.id)
                     }
-                    
-                    // Bottom anchor for auto-scrolling
+
                     Color.clear
                         .frame(height: 1)
                         .id("bottom")
@@ -337,7 +379,7 @@ struct MessageThreadView: View {
             .safeAreaInset(edge: .bottom) {
                 inputBarView
             }
-            .onChange(of: viewModel.messages.count) {
+            .onChange(of: visibleMessages.count) {
                 Task {
                     await viewModel.markMessagesAsRead(currentUserId: person.id)
                 }
@@ -356,7 +398,12 @@ struct MessageThreadView: View {
                 }
             }
             .onAppear {
+                ActiveChatTracker.shared.setActiveGroup(groupId: viewModel.groupId.uuidString)
+                NotificationManager.shared.resetGroupMessageCount(groupId: viewModel.groupId.uuidString)
                 proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onDisappear {
+                ActiveChatTracker.shared.setActiveGroup(groupId: nil)
             }
         }
         .task {
@@ -364,7 +411,24 @@ struct MessageThreadView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $selectedProfile) { user in
-            UserProfileDetailSheet(user: user.toAdminProfile)
+            ChatMemberProfileSheet(
+                user: user,
+                isSelf: user.id == person.id,
+                isBlocked: blockedUserIds.contains(user.id),
+                onReport: {
+                    selectedProfile = nil
+                    userToReport = user
+                },
+                onBlock: {
+                    Task {
+                        if await blockUser(blockerId: person.id, blockedId: user.id) {
+                            blockedUserIds.insert(user.id)
+                            selectedProfile = nil
+                            statusAlertMessage = "\(user.name) has been blocked."
+                        }
+                    }
+                }
+            )
         }
         .sheet(item: $selectedMessageForReceipts) { msg in
             ReadReceiptsSheet(
@@ -375,12 +439,64 @@ struct MessageThreadView: View {
                 }
             )
         }
+        .sheet(item: $messageToReport) { msg in
+            ReportContentSheet(
+                title: "Report Message",
+                subtitle: "\"\(msg.content.prefix(80))\""
+            ) { reason, details in
+                Task {
+                    let ok = await submitReport(
+                        ReportInsertRow(
+                            reporter_id: person.id,
+                            reported_user_id: msg.senderId,
+                            message_id: msg.id,
+                            group_id: viewModel.groupId,
+                            message_excerpt: String(msg.content.prefix(200)),
+                            reason: reason.rawValue,
+                            details: details.isEmpty ? nil : details
+                        )
+                    )
+                    statusAlertMessage = ok
+                        ? "Report submitted. Thank you for helping keep the community safe."
+                        : "Failed to submit report. Please try again."
+                }
+            }
+        }
+        .sheet(item: $userToReport) { target in
+            ReportContentSheet(
+                title: "Report \(target.name)",
+                subtitle: "Report abusive behavior or objectionable profile content."
+            ) { reason, details in
+                Task {
+                    let ok = await submitReport(
+                        ReportInsertRow(
+                            reporter_id: person.id,
+                            reported_user_id: target.id,
+                            message_id: nil,
+                            group_id: viewModel.groupId,
+                            message_excerpt: nil,
+                            reason: reason.rawValue,
+                            details: details.isEmpty ? nil : details
+                        )
+                    )
+                    statusAlertMessage = ok
+                        ? "User report submitted for admin review."
+                        : "Failed to submit report. Please try again."
+                }
+            }
+        }
+        .alert("Notice", isPresented: Binding(
+            get: { statusAlertMessage != nil },
+            set: { if !$0 { statusAlertMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(statusAlertMessage ?? "")
+        }
     }
-    
-    // MARK: - Glass Top Header View
+
     private var messagesHeaderView: some View {
         ZStack {
-            // Center: Avatar + Group Name Pill
             VStack(spacing: 4) {
                 CachedRallyLogoView(name: groupName)
                     .scaledToFit()
@@ -403,8 +519,7 @@ struct MessageThreadView: View {
             .background {
                 Color.clear.glassEffectCompat(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
-            
-            // Left: "Chats" Glass Button (shown in Portrait mode)
+
             if let onChatsTap = onChatsTap {
                 HStack {
                     Button(action: onChatsTap) {
@@ -423,15 +538,14 @@ struct MessageThreadView: View {
                         .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.5))
                     }
                     .padding(.leading, 16)
-                    
+
                     Spacer()
                 }
             }
         }
         .padding(.vertical, 8)
     }
-    
-    // MARK: - Glass Input Bar View
+
     private var inputBarView: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("Message", text: $messageInput, axis: .vertical)
@@ -440,7 +554,7 @@ struct MessageThreadView: View {
                 .focused($isInputFocused)
                 .padding(.vertical, 8)
                 .padding(.leading, 14)
-            
+
             Button(action: sendMessage) {
                 Image(systemName: "arrow.up.circle.fill")
                     .resizable()
@@ -463,16 +577,20 @@ struct MessageThreadView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
-    
+
     private func sendMessage() {
         let trimmed = messageInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        
-        let contentToSend = trimmed
-        messageInput = ""
-        
+
         Task {
-            await viewModel.sendMessage(contentToSend, senderId: person.id)
+            let err = await viewModel.sendMessage(trimmed, senderId: person.id)
+            await MainActor.run {
+                if let err {
+                    statusAlertMessage = err
+                } else {
+                    messageInput = ""
+                }
+            }
         }
     }
 }
@@ -487,17 +605,19 @@ struct MessageBubble: View {
     var themeColor: Color = .blue
     let onAvatarTap: () -> Void
     let onReceiptTap: () -> Void
-    
+    var onReportMessage: () -> Void = {}
+    var onBlockUser: () -> Void = {}
+
     var firstName: String {
         let name = senderProfile?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if name.isEmpty { return "User" }
         return String(name.split(separator: " ").first ?? "User")
     }
-    
+
     var readCount: Int {
         Set(receipts.map { $0.userId }).count
     }
-    
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             if isCurrentUser {
@@ -508,7 +628,7 @@ struct MessageBubble: View {
                         CachedProfileImageView(userID: message.senderId)
                             .frame(width: 28, height: 28)
                             .clipShape(Circle())
-                        
+
                         Text(firstName)
                             .font(.system(size: 9, weight: .medium))
                             .foregroundColor(.secondary)
@@ -517,7 +637,7 @@ struct MessageBubble: View {
                 }
                 .buttonStyle(.plain)
             }
-            
+
             VStack(alignment: isCurrentUser ? .trailing : .leading, spacing: 4) {
                 Text(message.content)
                     .font(.body)
@@ -526,12 +646,22 @@ struct MessageBubble: View {
                     .background(isCurrentUser ? themeColor : Color(uiColor: .secondarySystemBackground))
                     .foregroundColor(isCurrentUser ? .white : .primary)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                
+                    .contextMenu {
+                        if !isCurrentUser {
+                            Button(action: onReportMessage) {
+                                Label("Report Message", systemImage: "flag")
+                            }
+                            Button(role: .destructive, action: onBlockUser) {
+                                Label("Block User", systemImage: "hand.raised")
+                            }
+                        }
+                    }
+
                 HStack(spacing: 6) {
                     Text(message.createdAt.formatted(date: .omitted, time: .shortened))
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                    
+
                     Button(action: onReceiptTap) {
                         Text("\(readCount)/\(max(totalMembers, 1))")
                             .font(.caption2)
@@ -546,9 +676,128 @@ struct MessageBubble: View {
                 }
                 .padding(.horizontal, 4)
             }
-            
+
             if !isCurrentUser {
                 Spacer(minLength: 30)
+            }
+        }
+    }
+}
+
+// MARK: - Chat Member Profile & Report Sheets
+struct ChatMemberProfileSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let user: PersonInfo
+    let isSelf: Bool
+    let isBlocked: Bool
+    let onReport: () -> Void
+    let onBlock: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                CachedProfileImageView(userID: user.id)
+                    .frame(width: 96, height: 96)
+                    .clipShape(Circle())
+
+                Text(user.name)
+                    .font(.title2)
+                    .bold()
+
+                if !user.instaHandle.isEmpty {
+                    Text("@\(user.instaHandle)")
+                        .font(.subheadline)
+                        .foregroundColor(.blue)
+                }
+                if !user.carModel.isEmpty {
+                    Text(user.carModel)
+                        .font(.subheadline)
+                }
+                if !user.bio.isEmpty {
+                    Text(user.bio)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                if !isSelf {
+                    HStack(spacing: 12) {
+                        Button(action: onReport) {
+                            Label("Report User", systemImage: "flag")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        if !isBlocked {
+                            Button(role: .destructive, action: onBlock) {
+                                Label("Block User", systemImage: "hand.raised")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(.top, 12)
+                }
+
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Member Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct ReportContentSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let subtitle: String
+    let onSubmit: (ReportReason, String) -> Void
+
+    @State private var selectedReason: ReportReason = .harassment
+    @State private var details: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(header: Text("Details")) {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                Section(header: Text("Reason")) {
+                    Picker("Reason", selection: $selectedReason) {
+                        ForEach(ReportReason.allCases) { reason in
+                            Text(reason.rawValue).tag(reason)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+                Section(header: Text("Additional Notes (Optional)")) {
+                    TextField("Describe the issue...", text: $details, axis: .vertical)
+                        .lineLimit(3...6)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Submit") {
+                        onSubmit(selectedReason, details.trimmingCharacters(in: .whitespacesAndNewlines))
+                        dismiss()
+                    }
+                    .bold()
+                    .foregroundColor(.red)
+                }
             }
         }
     }
@@ -560,27 +809,27 @@ struct ReadReceiptsSheet: View {
     let message: Message
     @ObservedObject var viewModel: ChatViewModel
     let onSelectUser: (PersonInfo) -> Void
-    
+
     var readReceipts: [ReadReceipt] {
         viewModel.readReceipts[message.id] ?? []
     }
-    
+
     var readUserIds: Set<UUID> {
         Set(readReceipts.map { $0.userId })
     }
-    
+
     var readMap: [UUID: ReadReceipt] {
         Dictionary(uniqueKeysWithValues: readReceipts.map { ($0.userId, $0) })
     }
-    
+
     var readMembers: [PersonInfo] {
         viewModel.groupMembers.filter { readUserIds.contains($0.id) }
     }
-    
+
     var unreadMembers: [PersonInfo] {
         viewModel.groupMembers.filter { !readUserIds.contains($0.id) }
     }
-    
+
     var body: some View {
         NavigationStack {
             List {
@@ -592,7 +841,7 @@ struct ReadReceiptsSheet: View {
                             .foregroundColor(.secondary)
                     }
                 }
-                
+
                 if !readMembers.isEmpty {
                     Section(header: Text("Read By (\(readMembers.count))")) {
                         ForEach(readMembers, id: \.id) { member in
@@ -604,22 +853,22 @@ struct ReadReceiptsSheet: View {
                                     CachedProfileImageView(userID: member.id)
                                         .frame(width: 40, height: 40)
                                         .clipShape(Circle())
-                                    
+
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(member.name)
                                             .font(.body)
                                             .fontWeight(.medium)
                                             .foregroundColor(.primary)
-                                        
+
                                         if let receipt = readMap[member.id] {
                                             Text(receipt.readAt.formatted(date: .numeric, time: .shortened))
                                                 .font(.caption2)
                                                 .foregroundColor(.secondary)
                                         }
                                     }
-                                    
+
                                     Spacer()
-                                    
+
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundColor(.blue)
                                 }
@@ -627,7 +876,7 @@ struct ReadReceiptsSheet: View {
                         }
                     }
                 }
-                
+
                 if !unreadMembers.isEmpty {
                     Section(header: Text("Unread (\(unreadMembers.count))")) {
                         ForEach(unreadMembers, id: \.id) { member in
@@ -639,14 +888,14 @@ struct ReadReceiptsSheet: View {
                                     CachedProfileImageView(userID: member.id)
                                         .frame(width: 40, height: 40)
                                         .clipShape(Circle())
-                                    
+
                                     Text(member.name)
                                         .font(.body)
                                         .fontWeight(.medium)
                                         .foregroundColor(.primary)
-                                    
+
                                     Spacer()
-                                    
+
                                     Text("Unread")
                                         .font(.caption)
                                         .foregroundColor(.secondary)

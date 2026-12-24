@@ -1,12 +1,16 @@
 package com.nasrally.nasrally
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SharedLogicDesktopTest {
 
     @Test
-    fun example() {
-        assertEquals(3, 1 + 2)
+    fun testJvmPlatformAndLegalLinks() {
+        val platform = getPlatform()
+        assertTrue(platform.name.startsWith("Java"))
+        assertFalse(platform.isDebugBuild)
+        assertTrue(LegalLinks.PRIVACY_POLICY_URL.startsWith("https://"))
     }
 }

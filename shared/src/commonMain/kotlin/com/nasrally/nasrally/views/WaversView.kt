@@ -25,15 +25,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +58,7 @@ import com.nasrally.nasrally.Waiver
 import com.nasrally.nasrally.fetchUserWaivers
 import com.nasrally.nasrally.supabase
 import io.github.jan.supabase.postgrest.from
+import kotlin.time.Clock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -62,28 +67,76 @@ import kotlinx.coroutines.launch
  *
  * @param person Current user profile.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaversView(person: PersonInfo) {
     var selectedTab by remember { mutableStateOf(0) } // 0: Pending, 1: Signed
     var pendingWaivers by remember { mutableStateOf<List<Waiver>>(emptyList()) }
     var signedWaivers by remember { mutableStateOf<List<Waiver>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var selectedWaiver by remember { mutableStateOf<Waiver?>(null) }
     val scope = rememberCoroutineScope()
 
     val loadWaivers: () -> Unit = {
-        scope.launch {
-            isLoading = true
-            val result = fetchUserWaivers(person.id)
-            pendingWaivers = result.pending
-            signedWaivers = result.signed
-            isLoading = false
+        if (!person.isTestUser) {
+            scope.launch {
+                isLoading = true
+                val result = fetchUserWaivers(person.id)
+                pendingWaivers = result.pending
+                signedWaivers = result.signed
+                isLoading = false
+            }
         }
     }
 
     LaunchedEffect(person.id) {
         loadWaivers()
     }
+
+    if (person.isTestUser) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Description,
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.outline
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Test User Profile",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Waivers are unavailable while using the local test profile.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            scope.launch {
+                isRefreshing = true
+                val result = fetchUserWaivers(person.id)
+                pendingWaivers = result.pending
+                signedWaivers = result.signed
+                isRefreshing = false
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
 
     Column(
         modifier = Modifier
@@ -289,12 +342,14 @@ fun WaversView(person: PersonInfo) {
             }
         }
     }
+    }
 
     selectedWaiver?.let { waiver ->
         val isAlreadySigned = signedWaivers.any { it.id == waiver.id }
         WaiverDetailDialog(
             waiver = waiver,
             userId = person.id,
+            defaultSignerName = person.name,
             isAlreadySigned = isAlreadySigned,
             onSigned = {
                 loadWaivers()
@@ -309,12 +364,15 @@ fun WaversView(person: PersonInfo) {
 fun WaiverDetailDialog(
     waiver: Waiver,
     userId: String,
+    defaultSignerName: String = "",
     isAlreadySigned: Boolean,
     onSigned: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var isSigning by remember { mutableStateOf(false) }
     var signedSuccessfully by remember { mutableStateOf(isAlreadySigned) }
+    var agreedCheckbox by remember { mutableStateOf(isAlreadySigned) }
+    var typedSignature by remember { mutableStateOf(if (isAlreadySigned) defaultSignerName else "") }
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
@@ -383,6 +441,33 @@ fun WaiverDetailDialog(
                     )
                 }
 
+                if (!isAlreadySigned && !signedSuccessfully) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { agreedCheckbox = !agreedCheckbox }
+                    ) {
+                        Checkbox(
+                            checked = agreedCheckbox,
+                            onCheckedChange = { agreedCheckbox = it }
+                        )
+                        Text(
+                            text = "I have read and agree to this liability waiver.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = typedSignature,
+                        onValueChange = { typedSignature = it },
+                        label = { Text("Type Full Legal Name to Sign") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 if (errorMessage.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -405,11 +490,20 @@ fun WaiverDetailDialog(
 
                     Button(
                         onClick = {
+                            if (!agreedCheckbox || typedSignature.trim().length < 2) {
+                                errorMessage = "Please check the agreement box and type your full name."
+                                return@Button
+                            }
                             isSigning = true
                             errorMessage = ""
                             scope.launch {
                                 try {
-                                    val row = SignedWaiverInsertRow(userId = userId, waiverId = waiver.id)
+                                    val row = SignedWaiverInsertRow(
+                                        userId = userId,
+                                        waiverId = waiver.id,
+                                        signedName = typedSignature.trim(),
+                                        signedAt = Clock.System.now().toString()
+                                    )
                                     supabase.from("signed_waivers").insert(row)
                                     signedSuccessfully = true
                                     delay(800)
@@ -422,7 +516,7 @@ fun WaiverDetailDialog(
                                 }
                             }
                         },
-                        enabled = !isSigning && !signedSuccessfully,
+                        enabled = !isSigning && !signedSuccessfully && agreedCheckbox && typedSignature.trim().length >= 2,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (signedSuccessfully) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
                         )

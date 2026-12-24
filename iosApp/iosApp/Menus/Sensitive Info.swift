@@ -83,6 +83,13 @@ struct IDView: View {
     
     var body: some View {
         ZStack {
+            if person.isTestUser {
+                ContentUnavailableView(
+                    "Test User",
+                    systemImage: "person.text.rectangle",
+                    description: Text("ID verification is unavailable while using the local test profile.")
+                )
+            } else {
             ScrollView {
                 VStack(spacing: 28) {
                     HStack {
@@ -185,10 +192,11 @@ struct IDView: View {
                     .padding(.horizontal)
                     .padding(.bottom, 24)
                 }
+                .navigationTitle("Verify ID")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden(isOnboarding)
             }
-            .navigationTitle("Verify ID")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(isOnboarding)
+            }
             
             if showToast {
                 VStack {
@@ -221,7 +229,7 @@ struct IDView: View {
     }
     
     private func uploadAndSaveID() {
-        guard let image = selectedImage else { return }
+        guard !person.isTestUser, let image = selectedImage else { return }
         
         isUploading = true
         isError = false
@@ -230,7 +238,7 @@ struct IDView: View {
         
         Task {
             do {
-                guard let imageData = image.pngData() ?? image.jpegData(compressionQuality: 0.8) else {
+                guard let imageData = image.resizedAndCompressedJPEGData(maxDimension: 1600, quality: 0.85) ?? image.pngData() else {
                     throw NSError(domain: "IDUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to process image data."])
                 }
                 

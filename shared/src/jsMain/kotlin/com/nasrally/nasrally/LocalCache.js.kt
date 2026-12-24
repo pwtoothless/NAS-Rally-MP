@@ -22,4 +22,12 @@ actual object LocalCache {
     actual fun setLong(key: String, value: Long) {
         localStorage.setItem(key, value.toString())
     }
+
+    actual fun remove(key: String) {
+        localStorage.removeItem(key)
+    }
+
+    actual fun clearAll() {
+        localStorage.clear()
+    }
 }

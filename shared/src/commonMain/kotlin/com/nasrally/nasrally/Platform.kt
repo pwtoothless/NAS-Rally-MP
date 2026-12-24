@@ -8,6 +8,7 @@ interface Platform {
      * Name and version string of the platform implementation.
      */
     val name: String
+    val isDebugBuild: Boolean get() = false
 }
 
 /**

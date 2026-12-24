@@ -76,7 +76,7 @@ fun HomeView(person: PersonInfo) {
     val isAndroid = remember { getPlatform().name.startsWith("Android") }
 
     suspend fun loadSummary(forceRefresh: Boolean) {
-        if (person.isTestUser) return
+        if (person.isTestUser || !person.aiSummariesEnabled) return
 
         val lastFetchKey = "aiSummaryLastFetch_${person.id}"
         val summaryKey = "aiSummaryText_${person.id}"
@@ -87,7 +87,7 @@ fun HomeView(person: PersonInfo) {
         val now = Clock.System.now().toEpochMilliseconds()
         val timeSinceLastFetch = if (lastFetchTime != null) now - lastFetchTime else Long.MAX_VALUE
 
-        // 1 day (24 hours) = 86,400,000 ms, 30 mins = 1,800,000 ms
+        // 6 hours = 21,600,000 ms, 30 mins = 1,800,000 ms
         val shouldFetch: Boolean
 
         if (forceRefresh) {
@@ -102,7 +102,7 @@ fun HomeView(person: PersonInfo) {
                 restrictMessage = "Please wait $minutes minute(s) and $seconds second(s) before refreshing again."
             }
         } else {
-            if (cachedSummary == null || timeSinceLastFetch > 86_400_000L) {
+            if (cachedSummary == null || timeSinceLastFetch > 21_600_000L) {
                 shouldFetch = true
             } else {
                 shouldFetch = false
@@ -234,13 +234,19 @@ fun HomeView(person: PersonInfo) {
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Notification Summary",
+                    text = "Notification Summary (Beta)",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            if (isLoadingSummary) {
+            if (!person.aiSummariesEnabled) {
+                Text(
+                    text = "AI Summaries are disabled in Settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (isLoadingSummary) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -249,7 +255,7 @@ fun HomeView(person: PersonInfo) {
                         .background(aiGradientBrush)
                 )
             } else if (aiSummary != null) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
@@ -260,6 +266,12 @@ fun HomeView(person: PersonInfo) {
                         text = aiSummary ?: "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "AI summary (processed via OpenRouter) may make mistakes.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {

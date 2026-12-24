@@ -1,7 +1,9 @@
 package com.nasrally.nasrally.views
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,20 +23,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -56,8 +68,14 @@ import com.nasrally.nasrally.ActiveChatTracker
 import com.nasrally.nasrally.ChatViewModel
 import com.nasrally.nasrally.GroupRow
 import com.nasrally.nasrally.Message
+import com.nasrally.nasrally.NotificationManager
 import com.nasrally.nasrally.PersonInfo
 import com.nasrally.nasrally.ReadReceipt
+import com.nasrally.nasrally.ReportInsertRow
+import com.nasrally.nasrally.ReportReason
+import com.nasrally.nasrally.blockUser
+import com.nasrally.nasrally.fetchBlockedUserIds
+import com.nasrally.nasrally.submitReport
 import com.nasrally.nasrally.supabase
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Columns
@@ -72,7 +90,9 @@ import kotlinx.coroutines.launch
 fun ChatView(person: PersonInfo) {
     var availableGroups by remember { mutableStateOf<List<GroupRow>>(emptyList()) }
     var selectedGroup by remember { mutableStateOf<GroupRow?>(null) }
+    var blockedUserIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoading by remember { mutableStateOf(false) }
+    val unreadCounts by NotificationManager.unreadCounts.collectAsState()
 
     LaunchedEffect(person.id) {
         if (!person.isTestUser) {
@@ -85,6 +105,7 @@ fun ChatView(person: PersonInfo) {
                         }
                     }
                     .decodeList<GroupRow>()
+                blockedUserIds = fetchBlockedUserIds(person.id)
             } catch (e: Exception) {
                 println("Error loading groups: ${e.message}")
             } finally {
@@ -99,10 +120,20 @@ fun ChatView(person: PersonInfo) {
             val scope = rememberCoroutineScope()
             val viewModel = remember(group.id) { ChatViewModel(group.id, scope) }
 
+            DisposableEffect(group.id) {
+                onDispose {
+                    viewModel.dispose()
+                }
+            }
+
             MessageThreadView(
                 groupName = group.name ?: "Chat",
                 person = person,
                 viewModel = viewModel,
+                blockedUserIds = blockedUserIds,
+                onBlockUser = { blockedId ->
+                    blockedUserIds = blockedUserIds + blockedId
+                },
                 onBack = { selectedGroup = null }
             )
         } else {
@@ -171,6 +202,14 @@ fun ChatView(person: PersonInfo) {
                                         modifier = Modifier.weight(1f)
                                     )
 
+                                    val unread = unreadCounts[group.id] ?: 0
+                                    if (unread > 0) {
+                                        Badge {
+                                            Text(if (unread > 99) "99+" else "$unread")
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+
                                     Icon(
                                         imageVector = Icons.Default.ChevronRight,
                                         contentDescription = null
@@ -190,16 +229,28 @@ fun MessageThreadView(
     groupName: String,
     person: PersonInfo,
     viewModel: ChatViewModel,
+    blockedUserIds: Set<String> = emptySet(),
+    onBlockUser: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val messages by viewModel.messages.collectAsState()
     val groupMembers by viewModel.groupMembers.collectAsState()
     val profilesMap by viewModel.profilesMap.collectAsState()
     val readReceipts by viewModel.readReceipts.collectAsState()
+    val canLoadMore by viewModel.canLoadMoreState.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
+
+    val visibleMessages = remember(messages, blockedUserIds) {
+        messages.filter { it.senderId !in blockedUserIds }
+    }
 
     var messageInput by remember { mutableStateOf("") }
+    var sendError by remember { mutableStateOf<String?>(null) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
     var selectedProfileForSheet by remember { mutableStateOf<PersonInfo?>(null) }
     var selectedMessageForReceipts by remember { mutableStateOf<Message?>(null) }
+    var messageToReport by remember { mutableStateOf<Message?>(null) }
+    var userToReport by remember { mutableStateOf<PersonInfo?>(null) }
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -208,20 +259,21 @@ fun MessageThreadView(
         viewModel.loadMessages(isRefresh = true, currentUserId = person.id)
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(visibleMessages.size) {
+        if (visibleMessages.isNotEmpty()) {
             viewModel.markMessagesAsRead(person.id)
         }
     }
 
-    LaunchedEffect(messages.firstOrNull()?.id, messages.size) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(visibleMessages.firstOrNull()?.id, visibleMessages.size) {
+        if (visibleMessages.isNotEmpty()) {
             listState.animateScrollToItem(0)
         }
     }
 
-    DisposableEffect(groupName) {
+    DisposableEffect(viewModel.groupId) {
         ActiveChatTracker.setActiveGroup(viewModel.groupId)
+        NotificationManager.resetGroupMessageCount(viewModel.groupId)
         onDispose {
             ActiveChatTracker.setActiveGroup(null)
         }
@@ -282,7 +334,7 @@ fun MessageThreadView(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                items(messages, key = { it.id }) { message ->
+                items(visibleMessages, key = { it.id }) { message ->
                     val senderProfile = profilesMap[message.senderId]
                     val msgReceipts = readReceipts[message.id] ?: emptyList()
                     val totalMembers = groupMembers.size.coerceAtLeast(1)
@@ -298,9 +350,60 @@ fun MessageThreadView(
                         },
                         onReceiptClick = {
                             selectedMessageForReceipts = message
+                        },
+                        onReportMessage = {
+                            messageToReport = message
+                        },
+                        onBlockUser = {
+                            scope.launch {
+                                blockUser(person.id, message.senderId).onSuccess {
+                                    onBlockUser(message.senderId)
+                                    statusBanner = "User blocked. Their messages are now hidden."
+                                }
+                            }
                         }
                     )
                 }
+
+                if (canLoadMore && visibleMessages.isNotEmpty()) {
+                    item(key = "load_older") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        viewModel.loadMessages(isRefresh = false, currentUserId = person.id)
+                                    }
+                                },
+                                enabled = !isLoading
+                            ) {
+                                Text(if (isLoading) "Loading..." else "Load Older Messages")
+                            }
+                        }
+                    }
+                }
+            }
+
+            sendError?.let { err ->
+                Text(
+                    text = err,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            statusBanner?.let { info ->
+                Text(
+                    text = info,
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
 
             Row(
@@ -311,7 +414,10 @@ fun MessageThreadView(
             ) {
                 OutlinedTextField(
                     value = messageInput,
-                    onValueChange = { messageInput = it },
+                    onValueChange = {
+                        messageInput = it
+                        sendError = null
+                    },
                     placeholder = { Text("Message") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
@@ -324,9 +430,14 @@ fun MessageThreadView(
                     onClick = {
                         val contentToSend = messageInput.trim()
                         if (contentToSend.isNotBlank()) {
-                            messageInput = ""
                             scope.launch {
-                                viewModel.sendMessage(contentToSend, person.id)
+                                val err = viewModel.sendMessage(contentToSend, person.id)
+                                if (err == null) {
+                                    messageInput = ""
+                                    sendError = null
+                                } else {
+                                    sendError = err
+                                }
                             }
                         }
                     },
@@ -345,7 +456,72 @@ fun MessageThreadView(
         selectedProfileForSheet?.let { profile ->
             UserProfileSheetDialog(
                 user = profile,
+                isSelf = profile.id == person.id,
+                isBlocked = profile.id in blockedUserIds,
+                onReportUser = {
+                    selectedProfileForSheet = null
+                    userToReport = profile
+                },
+                onBlockUser = {
+                    scope.launch {
+                        blockUser(person.id, profile.id).onSuccess {
+                            onBlockUser(profile.id)
+                            selectedProfileForSheet = null
+                            statusBanner = "${profile.name} has been blocked."
+                        }
+                    }
+                },
                 onDismiss = { selectedProfileForSheet = null }
+            )
+        }
+
+        messageToReport?.let { targetMsg ->
+            ReportContentDialog(
+                title = "Report Message",
+                subtitle = "Message: \"${targetMsg.content.take(80)}\"",
+                onSubmit = { reason, details ->
+                    scope.launch {
+                        submitReport(
+                            ReportInsertRow(
+                                reporterId = person.id,
+                                reportedUserId = targetMsg.senderId,
+                                messageId = targetMsg.id,
+                                groupId = viewModel.groupId,
+                                messageExcerpt = targetMsg.content.take(200),
+                                reason = reason.label,
+                                details = details.ifBlank { null }
+                            )
+                        ).onSuccess {
+                            statusBanner = "Report submitted. Thank you for helping keep the community safe."
+                        }
+                        messageToReport = null
+                    }
+                },
+                onDismiss = { messageToReport = null }
+            )
+        }
+
+        userToReport?.let { targetUser ->
+            ReportContentDialog(
+                title = "Report ${targetUser.name}",
+                subtitle = "Report abusive behavior or objectionable profile content.",
+                onSubmit = { reason, details ->
+                    scope.launch {
+                        submitReport(
+                            ReportInsertRow(
+                                reporterId = person.id,
+                                reportedUserId = targetUser.id,
+                                groupId = viewModel.groupId,
+                                reason = reason.label,
+                                details = details.ifBlank { null }
+                            )
+                        ).onSuccess {
+                            statusBanner = "User report submitted for admin review."
+                        }
+                        userToReport = null
+                    }
+                },
+                onDismiss = { userToReport = null }
             )
         }
 
@@ -364,6 +540,7 @@ fun MessageThreadView(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
     message: Message,
@@ -372,8 +549,11 @@ fun MessageBubble(
     msgReceipts: List<ReadReceipt> = emptyList(),
     totalMembers: Int = 1,
     onAvatarClick: (PersonInfo) -> Unit = {},
-    onReceiptClick: () -> Unit = {}
+    onReceiptClick: () -> Unit = {},
+    onReportMessage: () -> Unit = {},
+    onBlockUser: () -> Unit = {}
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     val firstName = remember(senderProfile?.name) {
         val raw = senderProfile?.name?.trim()
         if (raw.isNullOrBlank()) "User" else raw.split(" ").firstOrNull() ?: raw
@@ -450,21 +630,52 @@ fun MessageBubble(
             horizontalAlignment = if (isCurrentUser) Alignment.End else Alignment.Start,
             modifier = Modifier.padding(horizontal = 4.dp)
         ) {
-            // Text Bubble
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 16.dp,
-                    bottomStart = if (isCurrentUser) 16.dp else 4.dp,
-                    bottomEnd = if (isCurrentUser) 4.dp else 16.dp
-                ),
-                color = if (isCurrentUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Text(
-                    text = message.content,
-                    color = if (isCurrentUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isCurrentUser) 16.dp else 4.dp,
+                        bottomEnd = if (isCurrentUser) 4.dp else 16.dp
+                    ),
+                    color = if (isCurrentUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = if (!isCurrentUser) {
+                        Modifier.combinedClickable(
+                            onClick = {},
+                            onLongClick = { menuExpanded = true }
+                        )
+                    } else Modifier
+                ) {
+                    Text(
+                        text = message.content,
+                        color = if (isCurrentUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+
+                if (!isCurrentUser) {
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Report Message") },
+                            leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onReportMessage()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block User", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                menuExpanded = false
+                                onBlockUser()
+                            }
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -655,6 +866,10 @@ fun ReadReceiptsDialog(
 @Composable
 fun UserProfileSheetDialog(
     user: PersonInfo,
+    isSelf: Boolean = false,
+    isBlocked: Boolean = false,
+    onReportUser: () -> Unit = {},
+    onBlockUser: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -725,6 +940,34 @@ fun UserProfileSheetDialog(
                     )
                 }
 
+                if (!isSelf) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onReportUser,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Report", fontSize = 12.sp)
+                        }
+                        if (!isBlocked) {
+                            OutlinedButton(
+                                onClick = onBlockUser,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Block", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(onClick = onDismiss) {
@@ -733,4 +976,62 @@ fun UserProfileSheetDialog(
             }
         }
     }
+}
+
+@Composable
+fun ReportContentDialog(
+    title: String,
+    subtitle: String,
+    onSubmit: (ReportReason, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedReason by remember { mutableStateOf(ReportReason.HARASSMENT) }
+    var details by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(12.dp))
+                ReportReason.entries.forEach { reason ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedReason = reason }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedReason == reason,
+                            onClick = { selectedReason = reason }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(reason.label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = details,
+                    onValueChange = { details = it },
+                    label = { Text("Additional details (optional)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(selectedReason, details.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Text("Submit Report")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
