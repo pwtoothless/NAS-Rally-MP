@@ -130,15 +130,14 @@ private struct AuthPrimaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .foregroundStyle(.white)
+            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor)
+                    .fill(isEnabled ? Color.accentColor : Color(uiColor: .tertiarySystemFill))
             )
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled || isLoading)
-        .opacity(isEnabled ? 1 : 0.5)
         .animation(.easeInOut(duration: 0.2), value: isEnabled)
     }
 }
@@ -308,7 +307,8 @@ struct LoginView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            CachedRallyLogoView(name: "NAS Rally")
+            Image("NASRallyLogo")
+                .resizable()
                 .scaledToFit()
                 .frame(width: 240, height: 84)
 
@@ -429,7 +429,8 @@ struct SignupView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     VStack(spacing: 12) {
-                        CachedRallyLogoView(name: "NAS Rally")
+                        Image("NASRallyLogo")
+                            .resizable()
                             .scaledToFit()
                             .frame(width: 240, height: 84)
 

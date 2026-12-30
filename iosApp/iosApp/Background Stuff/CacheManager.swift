@@ -9,6 +9,16 @@ private func versionedKey(_ key: String) -> String {
     return "\(cacheVersion)_\(key)"
 }
 
+func sanitizeCacheKeyComponent(_ raw: String) -> String {
+    return raw.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
+}
+
+func rallyLogoCacheKey(name: String, imagePath: String? = nil) -> String {
+    let trimmedPath = imagePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let source = trimmedPath.isEmpty ? name : trimmedPath
+    return "rally_logo_\(sanitizeCacheKeyComponent(source))"
+}
+
 /// In-memory image cache singleton wrapper around `NSCache`.
 final class MemoryImageCache: @unchecked Sendable {
     static let shared = MemoryImageCache()
@@ -30,13 +40,13 @@ final class MemoryImageCache: @unchecked Sendable {
 /// Local disk cache manager writing binary blob files to iOS caches directory.
 final class CacheManager: Sendable {
     static let shared = CacheManager()
-    private let fileManager = FileManager.default
 
     private var cacheDirectoryURL: URL {
-        let urls = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
+        let fm = FileManager.default
+        let urls = fm.urls(for: .cachesDirectory, in: .userDomainMask)
         let dir = urls[0].appendingPathComponent("nasrally_disk_cache", isDirectory: true)
-        if !fileManager.fileExists(atPath: dir.path) {
-            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         }
         return dir
     }
@@ -49,15 +59,20 @@ final class CacheManager: Sendable {
         return cacheDirectoryURL.appendingPathComponent("\(versionedKey(key)).meta")
     }
 
+    private func missingURL(forKey key: String) -> URL {
+        return cacheDirectoryURL.appendingPathComponent("\(versionedKey(key)).missing")
+    }
+
     func getData(forKey key: String) -> Data? {
         let url = fileURL(forKey: key)
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try? Data(contentsOf: url)
     }
 
     func saveData(_ data: Data, forKey key: String) {
         let url = fileURL(forKey: key)
         try? data.write(to: url, options: .atomic)
+        clearMissing(forKey: key)
     }
 
     func getTimestamp(forKey key: String) -> Date? {
@@ -68,7 +83,7 @@ final class CacheManager: Sendable {
             return Date(timeIntervalSince1970: timeInterval)
         }
         let url = fileURL(forKey: key)
-        if let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
            let date = attributes[.modificationDate] as? Date {
             return date
         }
@@ -83,21 +98,51 @@ final class CacheManager: Sendable {
         }
     }
 
+    func markMissing(forKey key: String) {
+        let url = missingURL(forKey: key)
+        let str = String(Date().timeIntervalSince1970)
+        if let data = str.data(using: .utf8) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func isMarkedMissing(forKey key: String, ttlSeconds: TimeInterval = 600) -> Bool {
+        let url = missingURL(forKey: key)
+        guard let data = try? Data(contentsOf: url),
+              let str = String(data: data, encoding: .utf8),
+              let interval = Double(str.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return false
+        }
+        return Date().timeIntervalSince(Date(timeIntervalSince1970: interval)) < ttlSeconds
+    }
+
+    func clearMissing(forKey key: String) {
+        try? FileManager.default.removeItem(at: missingURL(forKey: key))
+    }
+
     func removeData(forKey key: String) {
-        let url = fileURL(forKey: key)
-        let mUrl = metaURL(forKey: key)
-        try? fileManager.removeItem(at: url)
-        try? fileManager.removeItem(at: mUrl)
+        let fm = FileManager.default
+        try? fm.removeItem(at: fileURL(forKey: key))
+        try? fm.removeItem(at: metaURL(forKey: key))
+        try? fm.removeItem(at: missingURL(forKey: key))
     }
 }
 
 struct CachedRallyLogoView: View {
     let name: String
+    var imagePath: String? = nil
+    var skipWhenImagePathNil: Bool = false
+
     @State private var uiImage: UIImage? = nil
+    @State private var loadedKey: String = ""
+
+    private var cacheKey: String {
+        rallyLogoCacheKey(name: name, imagePath: imagePath)
+    }
 
     var body: some View {
         Group {
-            if let image = uiImage {
+            if let image = uiImage, loadedKey == cacheKey {
                 Image(uiImage: image)
                     .resizable()
             } else {
@@ -108,24 +153,52 @@ struct CachedRallyLogoView: View {
             }
         }
         .onAppear {
-            let sanitized = name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
-            let key = "rally_logo_\(sanitized)"
-            if let cached = MemoryImageCache.shared.image(forKey: key) {
-                self.uiImage = cached
-            }
+            syncFromMemoryCache()
         }
-        .task(id: name) {
-            let sanitized = name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
-            let key = "rally_logo_\(sanitized)"
-            if MemoryImageCache.shared.image(forKey: key) == nil {
-                if let data = await getCachedRallyLogoData(for: name),
-                   let img = UIImage(data: data) {
-                    MemoryImageCache.shared.setImage(img, forKey: key)
-                    await MainActor.run {
+        .task(id: "\(cacheKey)|\(skipWhenImagePathNil)") {
+            let key = cacheKey
+            if let cached = MemoryImageCache.shared.image(forKey: key) {
+                await MainActor.run {
+                    self.uiImage = cached
+                    self.loadedKey = key
+                }
+                return
+            }
+
+            await MainActor.run {
+                if self.loadedKey != key {
+                    self.uiImage = nil
+                    self.loadedKey = key
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            if let data = await getCachedRallyLogoData(
+                for: name,
+                imagePath: imagePath,
+                skipWhenImagePathNil: skipWhenImagePathNil
+            ),
+               !Task.isCancelled,
+               let img = UIImage(data: data) {
+                MemoryImageCache.shared.setImage(img, forKey: key)
+                await MainActor.run {
+                    if self.cacheKey == key {
                         self.uiImage = img
+                        self.loadedKey = key
                     }
                 }
             }
+        }
+    }
+
+    private func syncFromMemoryCache() {
+        let key = cacheKey
+        if let cached = MemoryImageCache.shared.image(forKey: key) {
+            self.uiImage = cached
+            self.loadedKey = key
+        } else {
+            self.uiImage = nil
+            self.loadedKey = key
         }
     }
 }
@@ -133,10 +206,15 @@ struct CachedRallyLogoView: View {
 struct CachedProfileImageView: View {
     let userID: UUID
     @State private var uiImage: UIImage? = nil
+    @State private var loadedKey: String = ""
+
+    private var cacheKey: String {
+        "profile_\(userID.uuidString.uppercased())"
+    }
 
     var body: some View {
         Group {
-            if let image = uiImage {
+            if let image = uiImage, loadedKey == cacheKey {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -147,22 +225,48 @@ struct CachedProfileImageView: View {
             }
         }
         .onAppear {
-            let key = "profile_\(userID.uuidString)"
-            if let cached = MemoryImageCache.shared.image(forKey: key) {
-                self.uiImage = cached
-            }
+            syncFromMemoryCache()
         }
         .task(id: userID) {
-            let key = "profile_\(userID.uuidString)"
-            if MemoryImageCache.shared.image(forKey: key) == nil {
-                if let data = await getCachedProfileImageData(for: userID),
-                   let img = UIImage(data: data) {
-                    MemoryImageCache.shared.setImage(img, forKey: key)
-                    await MainActor.run {
+            let key = cacheKey
+            if let cached = MemoryImageCache.shared.image(forKey: key) {
+                await MainActor.run {
+                    self.uiImage = cached
+                    self.loadedKey = key
+                }
+                return
+            }
+
+            await MainActor.run {
+                if self.loadedKey != key {
+                    self.uiImage = nil
+                    self.loadedKey = key
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            if let data = await getCachedProfileImageData(for: userID),
+               !Task.isCancelled,
+               let img = UIImage(data: data) {
+                MemoryImageCache.shared.setImage(img, forKey: key)
+                await MainActor.run {
+                    if self.cacheKey == key {
                         self.uiImage = img
+                        self.loadedKey = key
                     }
                 }
             }
+        }
+    }
+
+    private func syncFromMemoryCache() {
+        let key = cacheKey
+        if let cached = MemoryImageCache.shared.image(forKey: key) {
+            self.uiImage = cached
+            self.loadedKey = key
+        } else {
+            self.uiImage = nil
+            self.loadedKey = key
         }
     }
 }

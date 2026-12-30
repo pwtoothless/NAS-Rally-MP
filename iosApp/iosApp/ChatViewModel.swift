@@ -24,7 +24,24 @@ class ChatViewModel: ObservableObject {
     
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let dateString = try container.decode(String.self)
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: dateString) {
+                return date
+            }
+            let standard = ISO8601DateFormatter()
+            standard.formatOptions = [.withInternetDateTime]
+            if let date = standard.date(from: dateString) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Invalid ISO-8601 date string: \(dateString)"
+            )
+        }
         return decoder
     }()
     
@@ -44,9 +61,17 @@ class ChatViewModel: ObservableObject {
         }
     }
 
+    func ensureSubscribed() {
+        if channel == nil || readChannel == nil {
+            setupRealtimeSubscription()
+        }
+    }
+
     func unsubscribe() {
         messageStreamTask?.cancel()
         receiptStreamTask?.cancel()
+        messageStreamTask = nil
+        receiptStreamTask = nil
         let msgChan = channel
         let rdChan = readChannel
         channel = nil
@@ -131,6 +156,9 @@ class ChatViewModel: ObservableObject {
     }
     
     private func setupRealtimeSubscription() {
+        if channel != nil || readChannel != nil {
+            unsubscribe()
+        }
         let channel = client.channel("chat:\(groupId.uuidString)")
         
         let subscription = channel.postgresChange(
@@ -261,6 +289,7 @@ class ChatViewModel: ObservableObject {
         
         guard !unreadIDs.isEmpty else { return }
         
+        let previousReceipts = self.readReceipts
         let now = Date()
         var newMap = self.readReceipts
         for msgId in unreadIDs {
@@ -291,6 +320,7 @@ class ChatViewModel: ObservableObject {
                 .upsert(rowsToInsert)
                 .execute()
         } catch {
+            self.readReceipts = previousReceipts
             print("Error marking messages as read in Supabase: \(error)")
         }
     }

@@ -428,19 +428,60 @@ func fetchUserIDImageData(for userID: UUID) async throws -> Data {
         .download(path: userID.uuidString.uppercased() + "/userid.png")
 }
 
-func getRallyImageURL(for name: String) throws -> URL {
+private func normalizeRallyLogoPath(_ rawPath: String) -> String {
+    var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    if path.hasPrefix("/") {
+        path.removeFirst()
+    }
+    if path.hasPrefix("RallyLogos/") {
+        path = String(path.dropFirst("RallyLogos/".count))
+    }
+    return path
+}
+
+func getRallyImageURL(for name: String, imagePath: String? = nil) throws -> URL {
+    let normalized = imagePath.map { normalizeRallyLogoPath($0) } ?? ""
+    let objectPath = normalized.isEmpty ? "\(name).png" : normalized
     return try supabase.storage
         .from("RallyLogos")
-        .getPublicURL(path: name + ".png")
+        .getPublicURL(path: objectPath)
+}
+
+func invalidateCachedRallyLogo(for name: String, imagePath: String? = nil) {
+    let keyByPath = rallyLogoCacheKey(name: name, imagePath: imagePath)
+    let keyByName = rallyLogoCacheKey(name: name, imagePath: nil)
+    for memKey in Set([keyByPath, keyByName]) {
+        MemoryImageCache.shared.removeImage(forKey: memKey)
+        CacheManager.shared.removeData(forKey: "\(memKey).png")
+    }
+}
+
+private func isRequestCancellation(_ error: Error) -> Bool {
+    if error is CancellationError { return true }
+    if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+    let nsError = error as NSError
+    return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
 }
 
 // MARK: - Cached Fetch Helpers
 
-func getCachedRallyLogoData(for name: String) async -> Data? {
-    guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-    let sanitized = name.replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
-    let key = "rally_logo_\(sanitized).png"
+func getCachedRallyLogoData(
+    for name: String,
+    imagePath: String? = nil,
+    skipWhenImagePathNil: Bool = false
+) async -> Data? {
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedPath = imagePath.map { normalizeRallyLogoPath($0) } ?? ""
+
+    if skipWhenImagePathNil && normalizedPath.isEmpty {
+        return nil
+    }
+    guard !trimmedName.isEmpty || !normalizedPath.isEmpty else { return nil }
+
+    let memKey = rallyLogoCacheKey(name: trimmedName, imagePath: normalizedPath.isEmpty ? nil : normalizedPath)
+    let key = "\(memKey).png"
     let oneWeekSeconds: TimeInterval = 7 * 24 * 60 * 60
+    let negativeTTLSeconds: TimeInterval = 10 * 60
 
     if let timestamp = CacheManager.shared.getTimestamp(forKey: key),
        Date().timeIntervalSince(timestamp) < oneWeekSeconds,
@@ -448,19 +489,49 @@ func getCachedRallyLogoData(for name: String) async -> Data? {
         return cachedData
     }
 
-    guard let url = try? getRallyImageURL(for: name) else {
-        return CacheManager.shared.getData(forKey: key)
+    if CacheManager.shared.isMarkedMissing(forKey: key, ttlSeconds: negativeTTLSeconds) {
+        return nil
     }
 
-    do {
-        let (data, response) = try await URLSession.shared.data(from: url)
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200, !data.isEmpty {
-            CacheManager.shared.saveData(data, forKey: key)
-            CacheManager.shared.saveTimestamp(Date(), forKey: key)
-            return data
+    var candidatePaths: [String] = []
+    if !normalizedPath.isEmpty {
+        candidatePaths.append(normalizedPath)
+    }
+    if !trimmedName.isEmpty {
+        let nameFallback = "\(trimmedName).png"
+        if !candidatePaths.contains(nameFallback) {
+            candidatePaths.append(nameFallback)
         }
-    } catch {
-        print("Error fetching rally logo for \(name): \(error)")
+    }
+
+    var sawMissingResponse = false
+    for objectPath in candidatePaths {
+        if Task.isCancelled { return nil }
+        guard let url = try? supabase.storage.from("RallyLogos").getPublicURL(path: objectPath) else {
+            continue
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.statusCode == 200, !data.isEmpty {
+                    CacheManager.shared.saveData(data, forKey: key)
+                    CacheManager.shared.saveTimestamp(Date(), forKey: key)
+                    return data
+                }
+                if httpResponse.statusCode == 400 || httpResponse.statusCode == 404 {
+                    sawMissingResponse = true
+                }
+            }
+        } catch {
+            if isRequestCancellation(error) {
+                return nil
+            }
+            print("Error fetching rally logo for \(trimmedName): \(error)")
+        }
+    }
+
+    if sawMissingResponse {
+        CacheManager.shared.markMissing(forKey: key)
     }
 
     return CacheManager.shared.getData(forKey: key)
@@ -469,10 +540,15 @@ func getCachedRallyLogoData(for name: String) async -> Data? {
 func getCachedProfileImageData(for userID: UUID) async -> Data? {
     let key = "profile_\(userID.uuidString.uppercased()).jpg"
     let oneDaySeconds: TimeInterval = 24 * 60 * 60
+    let negativeTTLSeconds: TimeInterval = 5 * 60
     if let ts = CacheManager.shared.getTimestamp(forKey: key),
        Date().timeIntervalSince(ts) < oneDaySeconds,
        let cached = CacheManager.shared.getData(forKey: key), !cached.isEmpty {
         return cached
+    }
+
+    if CacheManager.shared.isMarkedMissing(forKey: key, ttlSeconds: negativeTTLSeconds) {
+        return nil
     }
 
     guard let url = try? getProfileImageURL(for: userID) else {
@@ -481,12 +557,20 @@ func getCachedProfileImageData(for userID: UUID) async -> Data? {
 
     do {
         let (data, response) = try await URLSession.shared.data(from: url)
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200, !data.isEmpty {
-            CacheManager.shared.saveData(data, forKey: key)
-            CacheManager.shared.saveTimestamp(Date(), forKey: key)
-            return data
+        if let httpResponse = response as? HTTPURLResponse {
+            if httpResponse.statusCode == 200, !data.isEmpty {
+                CacheManager.shared.saveData(data, forKey: key)
+                CacheManager.shared.saveTimestamp(Date(), forKey: key)
+                return data
+            }
+            if httpResponse.statusCode == 400 || httpResponse.statusCode == 404 {
+                CacheManager.shared.markMissing(forKey: key)
+            }
         }
     } catch {
+        if isRequestCancellation(error) {
+            return nil
+        }
         print("Error fetching profile image for \(userID): \(error)")
     }
 

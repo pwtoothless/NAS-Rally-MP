@@ -234,7 +234,7 @@ struct IDView: View {
                     throw NSError(domain: "IDUpload", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to process image data."])
                 }
                 
-                let path = "\(person.id.uuidString)/userid.png"
+                let path = "\(person.id.uuidString.uppercased())/userid.png"
                 
                 // Ensure any existing ID document is removed before uploading the new one
                 _ = try? await supabase.storage.from("User-IDs").remove(paths: [path])

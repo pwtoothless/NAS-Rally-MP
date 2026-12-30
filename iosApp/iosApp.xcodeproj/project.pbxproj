@@ -217,10 +217,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "NAS Rally";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
-				INFOPLIST_KEY_NSCalendarsUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take and Send Pictures";
+				INFOPLIST_KEY_NSCameraUsageDescription = "NAS Rally uses the camera to capture photos of your government-issued ID for event verification.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -296,7 +294,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -355,7 +353,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -387,10 +385,8 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "NAS Rally";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
-				INFOPLIST_KEY_NSCalendarsUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "NAS Rally needs permission to add rally events to your calendar.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take and Send Pictures";
+				INFOPLIST_KEY_NSCameraUsageDescription = "NAS Rally uses the camera to capture photos of your government-issued ID for event verification.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -400,7 +396,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -enable-upcoming-feature InternalImportsByDefault";
+				OTHER_SWIFT_FLAGS = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nasrally.nasrally;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

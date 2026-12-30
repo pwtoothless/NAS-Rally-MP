@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CarRental
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -54,11 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -109,7 +108,7 @@ import com.nasrally.nasrally.resolveReport
 import com.nasrally.nasrally.supabase
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.storage.storage
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.uuid.ExperimentalUuidApi
@@ -212,7 +211,7 @@ fun AdminView(person: PersonInfo) {
             modifier = Modifier.padding(16.dp)
         )
 
-        TabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Users", fontSize = 12.sp) })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Rallies", fontSize = 12.sp) })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Roles", fontSize = 12.sp) })
@@ -466,19 +465,18 @@ private fun UsersTabView(
     LazyColumn(modifier = Modifier.padding(16.dp)) {
         items(activeUsers, key = { it.id }) { user ->
             var menuExpanded by remember { mutableStateOf(false) }
-            val dismissState = rememberSwipeToDismissBoxState(
-                confirmValueChange = { value ->
-                    if (value == SwipeToDismissBoxValue.EndToStart) {
-                        onInitiateDelete(user)
-                        false
-                    } else {
-                        false
-                    }
+            val dismissState = rememberSwipeToDismissBoxState()
+
+            LaunchedEffect(dismissState.currentValue) {
+                if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                    onInitiateDelete(user)
+                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                 }
-            )
+            }
 
             SwipeToDismissBox(
                 state = dismissState,
+                enableDismissFromStartToEnd = false,
                 backgroundContent = {
                     Box(
                         modifier = Modifier
@@ -985,7 +983,7 @@ private fun CreateRallyDialog(
                                             description = description.trim().ifEmpty { null },
                                             eventStart = eventStart.trim().ifEmpty { null },
                                             eventEnd = eventEnd.trim().ifEmpty { null },
-                                            eventImage = logoUrl.trim().ifEmpty { "$trimmedName.png" },
+                                            eventImage = logoUrl.trim().ifEmpty { if (selectedLogoBytes != null) "$trimmedName.png" else null },
                                             eventCost = costVal
                                         )
                                     )
@@ -1004,9 +1002,9 @@ private fun CreateRallyDialog(
                                         )
                                     }
 
-                                    // 4. Add admin as participant and group member
-                                    try { supabase.from("rally_participants").insert(RallyParticipantInsert(adminPerson.id, rallyId)) } catch (_: Exception) {}
-                                    try { supabase.from("group_members").insert(GroupMemberInsert(groupId = rallyId, userId = adminPerson.id)) } catch (_: Exception) {}
+                                    // 4. Add admin as participant and group member (idempotent upsert)
+                                    supabase.from("rally_participants").upsert(RallyParticipantInsert(adminPerson.id, rallyId))
+                                    supabase.from("group_members").upsert(GroupMemberInsert(groupId = rallyId, userId = adminPerson.id))
 
                                     onCreated()
                                 } catch (e: Exception) {
@@ -1452,7 +1450,16 @@ private fun RallyAdminDialog(
                                     scope.launch {
                                         try {
                                             supabase.from("rally_participants").delete { filter { eq("rally_id", rally.id); eq("user_id", attendee.id) } }
-                                            try { supabase.from("group_members").delete { filter { eq("group_id", rally.id); eq("user_id", attendee.id) } } } catch (_: Exception) {}
+                                            val groupsById = try {
+                                                supabase.from("groups").select { filter { eq("id", rally.id) } }.decodeList<GroupRow>()
+                                            } catch (_: Exception) { emptyList() }
+                                            val groupsByName = try {
+                                                supabase.from("groups").select { filter { eq("name", rally.name) } }.decodeList<GroupRow>()
+                                            } catch (_: Exception) { emptyList() }
+                                            val groupIds = (groupsById + groupsByName).map { it.id }.distinct()
+                                            for (gid in groupIds) {
+                                                supabase.from("group_members").delete { filter { eq("group_id", gid); eq("user_id", attendee.id) } }
+                                            }
                                             onUpdate()
                                         } catch (e: Exception) {
                                             println("Failed to remove attendee: ${e.message}")
@@ -1488,9 +1495,18 @@ private fun RallyAdminDialog(
             onDone = { selectedIds ->
                 scope.launch {
                     try {
+                        val groupsById = try {
+                            supabase.from("groups").select { filter { eq("id", rally.id) } }.decodeList<GroupRow>()
+                        } catch (_: Exception) { emptyList() }
+                        val groupsByName = try {
+                            supabase.from("groups").select { filter { eq("name", rally.name) } }.decodeList<GroupRow>()
+                        } catch (_: Exception) { emptyList() }
+                        val groupIds = (groupsById + groupsByName).map { it.id }.distinct()
                         for (uId in selectedIds) {
-                            try { supabase.from("rally_participants").insert(RallyParticipantInsert(uId, rally.id)) } catch (_: Exception) {}
-                            try { supabase.from("group_members").insert(GroupMemberInsert(groupId = rally.id, userId = uId)) } catch (_: Exception) {}
+                            supabase.from("rally_participants").upsert(RallyParticipantInsert(uId, rally.id))
+                            for (gid in groupIds) {
+                                supabase.from("group_members").upsert(GroupMemberInsert(groupId = gid, userId = uId))
+                            }
                         }
                         onUpdate()
                     } catch (e: Exception) {
@@ -1727,13 +1743,13 @@ private fun ApprovalAdminDialog(
                                                 val byId = supabase.from("groups")
                                                     .select { filter { eq("id", rally.id) } }
                                                     .decodeList<GroupRow>()
-                                                val targetGroup = byId.firstOrNull() ?: supabase.from("groups")
+                                                val byName = supabase.from("groups")
                                                     .select { filter { eq("name", rally.name) } }
                                                     .decodeList<GroupRow>()
-                                                    .firstOrNull()
-                                                targetGroup?.let { group ->
+                                                val groupIds = (byId + byName).map { it.id }.distinct()
+                                                for (gid in groupIds) {
                                                     supabase.from("group_members")
-                                                        .upsert(GroupMemberInsert(groupId = group.id, userId = user.id))
+                                                        .upsert(GroupMemberInsert(groupId = gid, userId = user.id))
                                                 }
                                             }
 
@@ -1772,12 +1788,10 @@ private fun ApprovalAdminDialog(
                                         supabase.from("rally_participants").upsert(RallyParticipantInsert(user.id, req.rallyId))
                                         if (rally != null) {
                                             val byId = supabase.from("groups").select { filter { eq("id", rally.id) } }.decodeList<GroupRow>()
-                                            val targetGroup = byId.firstOrNull() ?: supabase.from("groups")
-                                                .select { filter { eq("name", rally.name) } }
-                                                .decodeList<GroupRow>()
-                                                .firstOrNull()
-                                            targetGroup?.let { group ->
-                                                supabase.from("group_members").upsert(GroupMemberInsert(groupId = group.id, userId = user.id))
+                                            val byName = supabase.from("groups").select { filter { eq("name", rally.name) } }.decodeList<GroupRow>()
+                                            val groupIds = (byId + byName).map { it.id }.distinct()
+                                            for (gid in groupIds) {
+                                                supabase.from("group_members").upsert(GroupMemberInsert(groupId = gid, userId = user.id))
                                             }
                                         }
                                         supabase.from("rally_requests").delete { filter { eq("id", req.id) } }

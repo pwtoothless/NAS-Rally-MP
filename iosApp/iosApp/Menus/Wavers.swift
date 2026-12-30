@@ -54,15 +54,16 @@ struct WaversView: View {
                     } else if selectedTab == 0 {
                         if pendingWaivers.isEmpty {
                             VStack(spacing: 12) {
-                                Image(systemName: "checkmark.seal.fill")
+                                Image(systemName: person.rallieNames.isEmpty ? "doc.text" : "checkmark.seal.fill")
                                     .font(.system(size: 48))
-                                    .foregroundColor(.green.opacity(0.8))
-                                Text("All waivers completed!")
+                                    .foregroundColor(person.rallieNames.isEmpty ? .secondary.opacity(0.6) : .green.opacity(0.8))
+                                Text(person.rallieNames.isEmpty ? "No waivers yet" : "All waivers completed!")
                                     .font(.headline)
                                     .foregroundColor(.primary)
-                                Text("You have signed all required event waivers.")
+                                Text(person.rallieNames.isEmpty ? "Join a rally to view and sign its required waivers." : "You have signed all required event waivers.")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
                             }
                             .frame(maxHeight: .infinity)
                         } else {
@@ -166,7 +167,6 @@ struct WaversView: View {
                     WaiverDetailSheet(
                         waiver: waiver,
                         userId: person.id,
-                        defaultSignerName: person.name,
                         themeColor: person.themeColor,
                         isAlreadySigned: signedWaivers.contains(where: { $0.id == waiver.id }),
                         onSigned: {
@@ -216,7 +216,6 @@ struct WaiverDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let waiver: Waiver
     let userId: UUID
-    var defaultSignerName: String = ""
     var themeColor: Color = .blue
     let isAlreadySigned: Bool
     let onSigned: () -> Void

@@ -288,6 +288,10 @@ struct AdminView: View {
             self.requests = fetchedRequests
 
             self.pendingReports = await fetchPendingReports()
+
+            if let refreshedPerson = try? await fetchCurrentProfile() {
+                self.person = refreshedPerson
+            }
         } catch {
             print("Error loading admin data: \(error)")
         }
@@ -297,86 +301,106 @@ struct AdminView: View {
     private func deleteRally(_ rally: RallyRow) async {
         isLoading = true
         let idStr = rally.id.uuidString
-        
-        struct WaiverIdRow: Decodable {
-            let id: UUID
-        }
-        let waiverRows: [WaiverIdRow] = (try? await supabase.from("waivers")
-            .select("id")
-            .eq("rally_id", value: idStr)
-            .execute()
-            .value) ?? []
-        
-        for w in waiverRows {
-            try? await supabase.from("signed_waivers")
-                .delete()
-                .eq("waiver_id", value: w.id.uuidString)
-                .execute()
-        }
-        
-        try? await supabase.from("waivers")
-            .delete()
-            .eq("rally_id", value: idStr)
-            .execute()
 
-        struct MsgIdRow: Decodable { let id: UUID }
-        let msgRows: [MsgIdRow] = (try? await supabase.from("messages")
-            .select("id")
-            .eq("group_id", value: idStr)
-            .execute()
-            .value) ?? []
-        for msg in msgRows {
-            try? await supabase.from("read_receipts")
-                .delete()
-                .eq("message_id", value: msg.id.uuidString)
-                .execute()
+        struct DeleteRallyParams: Encodable {
+            let p_rally_id: String
         }
-        
-        try? await supabase.from("messages")
-            .delete()
-            .eq("group_id", value: idStr)
-            .execute()
-        
-        try? await supabase.from("group_members")
-            .delete()
-            .eq("group_id", value: idStr)
-            .execute()
-        
-        try? await supabase.from("rally_requests")
-            .delete()
-            .eq("rally_id", value: idStr)
-            .execute()
-        
-        try? await supabase.from("rally_participants")
-            .delete()
-            .eq("rally_id", value: idStr)
-            .execute()
-        
+
         do {
-            try await supabase.from("rallies")
-                .delete()
-                .eq("id", value: idStr)
-                .execute()
+            try await supabase.rpc("delete_rally_cascade", params: DeleteRallyParams(p_rally_id: idStr)).execute()
         } catch {
-            print("Failed to delete rally by ID (\(error.localizedDescription)), attempting delete by name...")
-            try? await supabase.from("rallies")
-                .delete()
-                .eq("name", value: rally.name)
-                .execute()
-        }
-        
-        try? await supabase.from("groups")
-            .delete()
-            .eq("id", value: idStr)
-            .execute()
-        
-        try? await supabase.from("groups")
-            .delete()
-            .eq("name", value: rally.name)
-            .execute()
+            print("delete_rally_cascade RPC unavailable or failed (\(error.localizedDescription)); using fallback cascade delete...")
+            do {
+                struct WaiverIdRow: Decodable { let id: UUID }
+                let waiverRows: [WaiverIdRow] = (try? await supabase.from("waivers")
+                    .select("id")
+                    .eq("rally_id", value: idStr)
+                    .execute()
+                    .value) ?? []
 
-        _ = try? await supabase.storage.from("RallyLogos").remove(paths: ["\(rally.name).png"])
-        
+                for w in waiverRows {
+                    _ = try await supabase.from("signed_waivers")
+                        .delete()
+                        .eq("waiver_id", value: w.id.uuidString)
+                        .execute()
+                }
+
+                _ = try await supabase.from("waivers")
+                    .delete()
+                    .eq("rally_id", value: idStr)
+                    .execute()
+
+                struct GroupIdRow: Decodable { let id: UUID }
+                let groupsById: [GroupIdRow] = (try? await supabase.from("groups")
+                    .select("id")
+                    .eq("id", value: idStr)
+                    .execute()
+                    .value) ?? []
+                let groupsByName: [GroupIdRow] = (try? await supabase.from("groups")
+                    .select("id")
+                    .eq("name", value: rally.name)
+                    .execute()
+                    .value) ?? []
+                let groupIds = Array(Set(groupsById.map(\.id) + groupsByName.map(\.id)))
+
+                if !groupIds.isEmpty {
+                    let groupIdStrings = groupIds.map(\.uuidString)
+                    struct MsgIdRow: Decodable { let id: UUID }
+                    let msgRows: [MsgIdRow] = (try? await supabase.from("messages")
+                        .select("id")
+                        .in("group_id", values: groupIdStrings)
+                        .execute()
+                        .value) ?? []
+                    if !msgRows.isEmpty {
+                        _ = try await supabase.from("read_receipts")
+                            .delete()
+                            .in("message_id", values: msgRows.map(\.id.uuidString))
+                            .execute()
+                    }
+                    _ = try await supabase.from("messages")
+                        .delete()
+                        .in("group_id", values: groupIdStrings)
+                        .execute()
+                    _ = try await supabase.from("group_members")
+                        .delete()
+                        .in("group_id", values: groupIdStrings)
+                        .execute()
+                }
+
+                _ = try await supabase.from("rally_requests")
+                    .delete()
+                    .eq("rally_id", value: idStr)
+                    .execute()
+                _ = try await supabase.from("rally_participants")
+                    .delete()
+                    .eq("rally_id", value: idStr)
+                    .execute()
+                _ = try await supabase.from("rallies")
+                    .delete()
+                    .eq("id", value: idStr)
+                    .execute()
+                if !groupIds.isEmpty {
+                    _ = try await supabase.from("groups")
+                        .delete()
+                        .in("id", values: groupIds.map(\.uuidString))
+                        .execute()
+                }
+            } catch let fallbackError {
+                adminActionError = "Failed to delete rally '\(rally.name)': \(fallbackError.localizedDescription)"
+                isLoading = false
+                return
+            }
+        }
+
+        let imagePath = rally.eventImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !imagePath.isEmpty {
+            let cleanedPath = imagePath.hasPrefix("RallyLogos/")
+                ? String(imagePath.dropFirst("RallyLogos/".count))
+                : imagePath
+            _ = try? await supabase.storage.from("RallyLogos").remove(paths: [cleanedPath])
+        }
+        invalidateCachedRallyLogo(for: rally.name, imagePath: rally.eventImage)
+
         await loadAdminData()
     }
 }
@@ -388,6 +412,7 @@ struct UsersTabView: View {
     let onDeleteComplete: () async -> Void
     
     @State private var selectedUserForProfile: AdminProfile? = nil
+    @State private var selectedUserForID: AdminProfile? = nil
     @State private var userToDeleteStep1: AdminProfile? = nil
     @State private var userToDeleteStep2: AdminProfile? = nil
     @State private var showDeleteConfirmStep1 = false
@@ -439,7 +464,7 @@ struct UsersTabView: View {
                 }
                 
                 Button(action: {
-                    selectedUserForProfile = user
+                    selectedUserForID = user
                 }) {
                     Label("ID", systemImage: "person.text.rectangle")
                 }
@@ -469,6 +494,9 @@ struct UsersTabView: View {
         .listStyle(.insetGrouped)
         .sheet(item: $selectedUserForProfile) { user in
             UserProfileDetailSheet(user: user, currentAdmin: currentAdmin)
+        }
+        .sheet(item: $selectedUserForID) { user in
+            SubmittedIDSheet(userId: user.id, currentAdmin: currentAdmin)
         }
         .alert(
             "Delete Account for \(userToDeleteStep1?.name ?? "User")?",
@@ -702,7 +730,11 @@ struct RallyDetailSheet: View {
             ZStack {
                 VStack(spacing: 0) {
                     VStack(spacing: 12) {
-                        CachedRallyLogoView(name: rally.name)
+                        CachedRallyLogoView(
+                            name: rally.name,
+                            imagePath: rally.eventImage,
+                            skipWhenImagePathNil: true
+                        )
                             .scaledToFit()
                             .frame(width: 80, height: 80)
                             .clipShape(Circle())
@@ -972,6 +1004,7 @@ struct RallyDetailSheet: View {
             }
             let signedRows: [SignedRow] = try await supabase.from("signed_waivers")
                 .select("waiver_id, user_id")
+                .in("waiver_id", values: requiredWaiverIds.map { $0.uuidString })
                 .execute()
                 .value
             
@@ -1002,38 +1035,42 @@ struct RallyDetailSheet: View {
         
         Task {
             do {
-                try await supabase.from("rally_participants")
-                    .delete()
-                    .eq("rally_id", value: rally.id.uuidString)
-                    .eq("user_id", value: userId.uuidString)
-                    .execute()
-                
-                struct GroupRow: Decodable {
-                    let id: UUID
+                struct RemoveParams: Encodable {
+                    let p_rally_id: String
+                    let p_user_id: String
                 }
-                
-                let groupsById: [GroupRow] = (try? await supabase.from("groups")
-                    .select("id")
-                    .eq("id", value: rally.id.uuidString)
-                    .execute()
-                    .value) ?? []
-                let groups: [GroupRow]
-                if !groupsById.isEmpty {
-                    groups = groupsById
-                } else {
-                    groups = try await supabase.from("groups")
+                do {
+                    try await supabase.rpc(
+                        "remove_member_from_rally",
+                        params: RemoveParams(p_rally_id: rally.id.uuidString, p_user_id: userId.uuidString)
+                    ).execute()
+                } catch {
+                    print("remove_member_from_rally RPC failed (\(error.localizedDescription)); using fallback...")
+                    _ = try await supabase.from("rally_participants")
+                        .delete()
+                        .eq("rally_id", value: rally.id.uuidString)
+                        .eq("user_id", value: userId.uuidString)
+                        .execute()
+
+                    struct GroupRow: Decodable { let id: UUID }
+                    let groupsById: [GroupRow] = (try? await supabase.from("groups")
+                        .select("id")
+                        .eq("id", value: rally.id.uuidString)
+                        .execute()
+                        .value) ?? []
+                    let groupsByName: [GroupRow] = (try? await supabase.from("groups")
                         .select("id")
                         .eq("name", value: rally.name)
                         .execute()
-                        .value
-                }
-                
-                if let groupId = groups.first?.id {
-                    try await supabase.from("group_members")
-                        .delete()
-                        .eq("group_id", value: groupId.uuidString)
-                        .eq("user_id", value: userId.uuidString)
-                        .execute()
+                        .value) ?? []
+                    let groupIds = Array(Set(groupsById.map(\.id) + groupsByName.map(\.id)))
+                    if !groupIds.isEmpty {
+                        _ = try await supabase.from("group_members")
+                            .delete()
+                            .in("group_id", values: groupIds.map(\.uuidString))
+                            .eq("user_id", value: userId.uuidString)
+                            .execute()
+                    }
                 }
                 
                 onUpdate()
@@ -1063,46 +1100,57 @@ struct RallyDetailSheet: View {
         
         Task {
             do {
-                struct RallyParticipantInsert: Encodable {
-                    let user_id: UUID
-                    let rally_id: UUID
+                struct AddMembersParams: Encodable {
+                    let p_rally_id: String
+                    let p_user_ids: [String]
                 }
-                
-                let rallyInserts = userIds.map { RallyParticipantInsert(user_id: $0, rally_id: rally.id) }
-                try await supabase.from("rally_participants")
-                    .insert(rallyInserts)
-                    .execute()
-                
-                struct GroupRow: Decodable {
-                    let id: UUID
-                }
-                
-                let groupsById: [GroupRow] = (try? await supabase.from("groups")
-                    .select("id")
-                    .eq("id", value: rally.id.uuidString)
-                    .execute()
-                    .value) ?? []
-                let groups: [GroupRow]
-                if !groupsById.isEmpty {
-                    groups = groupsById
-                } else {
-                    groups = try await supabase.from("groups")
+                do {
+                    try await supabase.rpc(
+                        "add_members_to_rally",
+                        params: AddMembersParams(
+                            p_rally_id: rally.id.uuidString,
+                            p_user_ids: userIds.map(\.uuidString)
+                        )
+                    ).execute()
+                } catch {
+                    print("add_members_to_rally RPC failed (\(error.localizedDescription)); using upsert fallback...")
+                    struct RallyParticipantInsert: Encodable {
+                        let user_id: UUID
+                        let rally_id: UUID
+                    }
+                    let rallyInserts = userIds.map { RallyParticipantInsert(user_id: $0, rally_id: rally.id) }
+                    _ = try await supabase.from("rally_participants")
+                        .upsert(rallyInserts, onConflict: "user_id,rally_id")
+                        .execute()
+
+                    struct GroupRow: Decodable { let id: UUID }
+                    let groupsById: [GroupRow] = (try? await supabase.from("groups")
+                        .select("id")
+                        .eq("id", value: rally.id.uuidString)
+                        .execute()
+                        .value) ?? []
+                    let groupsByName: [GroupRow] = (try? await supabase.from("groups")
                         .select("id")
                         .eq("name", value: rally.name)
                         .execute()
-                        .value
-                }
-                
-                if let groupId = groups.first?.id {
-                    struct GroupMemberInsert: Encodable {
-                        let group_id: UUID
-                        let user_id: UUID
+                        .value) ?? []
+                    let groupIds = Array(Set(groupsById.map(\.id) + groupsByName.map(\.id)))
+
+                    if !groupIds.isEmpty {
+                        struct GroupMemberInsert: Encodable {
+                            let group_id: UUID
+                            let user_id: UUID
+                        }
+                        var groupInserts: [GroupMemberInsert] = []
+                        for gid in groupIds {
+                            for uid in userIds {
+                                groupInserts.append(GroupMemberInsert(group_id: gid, user_id: uid))
+                            }
+                        }
+                        _ = try await supabase.from("group_members")
+                            .upsert(groupInserts, onConflict: "group_id,user_id")
+                            .execute()
                     }
-                    
-                    let groupInserts = userIds.map { GroupMemberInsert(group_id: groupId, user_id: $0) }
-                    try await supabase.from("group_members")
-                        .insert(groupInserts)
-                        .execute()
                 }
                 
                 onUpdate()
@@ -1247,6 +1295,7 @@ struct PermissionDetailSheet: View {
                     Picker("Role Level", selection: $privilegeLevel) {
                         Text("User").tag("User")
                         Text("Admin").tag("Admin")
+                        Text("Suspended").tag("Suspended")
                     }
                     .pickerStyle(.segmented)
                 }
@@ -1285,7 +1334,7 @@ struct PermissionDetailSheet: View {
                     dismiss()
                 }
             } message: {
-                Text("Role updated in database to '\(privilegeLevel)'. Simulated options updated successfully.")
+                Text("Role updated in database to '\(privilegeLevel)'.")
             }
         }
     }
@@ -1319,7 +1368,6 @@ struct UserProfileDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let user: AdminProfile
     var currentAdmin: PersonInfo? = nil
-    @State private var profileImageURL: URL? = nil
     @State private var idImage: UIImage? = nil
     @State private var isLoadingID = false
     
@@ -1502,6 +1550,7 @@ struct ApprovalDetailSheet: View {
     @State private var showID = false
     @State private var isProcessing = false
     @State private var processingRequestIds: Set<UUID> = []
+    @State private var approvalErrorMessage: String? = nil
     
     var body: some View {
         NavigationStack {
@@ -1592,6 +1641,14 @@ struct ApprovalDetailSheet: View {
             .sheet(isPresented: $showID) {
                 SubmittedIDSheet(userId: user.id, currentAdmin: person)
             }
+            .alert("Approval Error", isPresented: Binding(
+                get: { approvalErrorMessage != nil },
+                set: { if !$0 { approvalErrorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(approvalErrorMessage ?? "")
+            }
         }
     }
     
@@ -1599,7 +1656,7 @@ struct ApprovalDetailSheet: View {
         processingRequestIds.insert(request.id)
         Task {
             do {
-                try await supabase.from("rally_requests")
+                _ = try await supabase.from("rally_requests")
                     .delete()
                     .eq("id", value: request.id.uuidString)
                     .execute()
@@ -1609,9 +1666,59 @@ struct ApprovalDetailSheet: View {
                     dismiss()
                 }
             } catch {
-                print("Failed to decline request: \(error)")
+                approvalErrorMessage = "Failed to decline request: \(error.localizedDescription)"
             }
             processingRequestIds.remove(request.id)
+        }
+    }
+
+    private func approveRequestAtomically(request: RallyRequestRow, rally: RallyRow) async throws {
+        struct ApproveParams: Encodable {
+            let p_request_id: String
+        }
+        do {
+            try await supabase.rpc(
+                "approve_rally_request",
+                params: ApproveParams(p_request_id: request.id.uuidString)
+            ).execute()
+        } catch {
+            print("approve_rally_request RPC failed (\(error.localizedDescription)); using upsert fallback...")
+            struct RallyParticipantInsert: Encodable {
+                let user_id: UUID
+                let rally_id: UUID
+            }
+            _ = try await supabase.from("rally_participants")
+                .upsert(RallyParticipantInsert(user_id: user.id, rally_id: rally.id), onConflict: "user_id,rally_id")
+                .execute()
+
+            struct GroupRow: Decodable { let id: UUID }
+            let groupsById: [GroupRow] = (try? await supabase.from("groups")
+                .select("id")
+                .eq("id", value: rally.id.uuidString)
+                .execute()
+                .value) ?? []
+            let groupsByName: [GroupRow] = (try? await supabase.from("groups")
+                .select("id")
+                .eq("name", value: rally.name)
+                .execute()
+                .value) ?? []
+            let groupIds = Array(Set(groupsById.map(\.id) + groupsByName.map(\.id)))
+
+            if !groupIds.isEmpty {
+                struct GroupMemberInsert: Encodable {
+                    let group_id: UUID
+                    let user_id: UUID
+                }
+                let inserts = groupIds.map { GroupMemberInsert(group_id: $0, user_id: user.id) }
+                _ = try await supabase.from("group_members")
+                    .upsert(inserts, onConflict: "group_id,user_id")
+                    .execute()
+            }
+
+            _ = try await supabase.from("rally_requests")
+                .delete()
+                .eq("id", value: request.id.uuidString)
+                .execute()
         }
     }
     
@@ -1619,54 +1726,13 @@ struct ApprovalDetailSheet: View {
         processingRequestIds.insert(request.id)
         Task {
             do {
-                struct RallyParticipantInsert: Encodable {
-                    let user_id: UUID
-                    let rally_id: UUID
-                }
-                let participant = RallyParticipantInsert(user_id: user.id, rally_id: rally.id)
-                try await supabase.from("rally_participants")
-                    .insert(participant)
-                    .execute()
-                
-                struct GroupRow: Decodable { let id: UUID }
-                let groupsById: [GroupRow] = (try? await supabase.from("groups")
-                    .select("id")
-                    .eq("id", value: rally.id.uuidString)
-                    .execute()
-                    .value) ?? []
-                let groups: [GroupRow]
-                if !groupsById.isEmpty {
-                    groups = groupsById
-                } else {
-                    groups = try await supabase.from("groups")
-                        .select("id")
-                        .eq("name", value: rally.name)
-                        .execute()
-                        .value
-                }
-                
-                if let groupId = groups.first?.id {
-                    struct GroupMemberInsert: Encodable {
-                        let group_id: UUID
-                        let user_id: UUID
-                    }
-                    let groupMember = GroupMemberInsert(group_id: groupId, user_id: user.id)
-                    try await supabase.from("group_members")
-                        .insert(groupMember)
-                        .execute()
-                }
-                
-                try await supabase.from("rally_requests")
-                    .delete()
-                    .eq("id", value: request.id.uuidString)
-                    .execute()
-                
+                try await approveRequestAtomically(request: request, rally: rally)
                 onUpdate()
                 if userRequests.count <= 1 {
                     dismiss()
                 }
             } catch {
-                print("Failed to approve individual request: \(error)")
+                approvalErrorMessage = "Failed to approve request for '\(rally.name)': \(error.localizedDescription)"
             }
             processingRequestIds.remove(request.id)
         }
@@ -1675,59 +1741,24 @@ struct ApprovalDetailSheet: View {
     private func approveAllRequests() {
         isProcessing = true
         Task {
+            var failures: [String] = []
             for request in userRequests {
                 if let rally = rallies.first(where: { $0.id == request.rally_id }) {
                     do {
-                        struct RallyParticipantInsert: Encodable {
-                            let user_id: UUID
-                            let rally_id: UUID
-                        }
-                        let participant = RallyParticipantInsert(user_id: user.id, rally_id: rally.id)
-                        try await supabase.from("rally_participants")
-                            .insert(participant)
-                            .execute()
-                        
-                        struct GroupRow: Decodable { let id: UUID }
-                        let groupsById: [GroupRow] = (try? await supabase.from("groups")
-                            .select("id")
-                            .eq("id", value: rally.id.uuidString)
-                            .execute()
-                            .value) ?? []
-                        let groups: [GroupRow]
-                        if !groupsById.isEmpty {
-                            groups = groupsById
-                        } else {
-                            groups = try await supabase.from("groups")
-                                .select("id")
-                                .eq("name", value: rally.name)
-                                .execute()
-                                .value
-                        }
-                        
-                        if let groupId = groups.first?.id {
-                            struct GroupMemberInsert: Encodable {
-                                let group_id: UUID
-                                let user_id: UUID
-                            }
-                            let groupMember = GroupMemberInsert(group_id: groupId, user_id: user.id)
-                            try await supabase.from("group_members")
-                                .insert(groupMember)
-                                .execute()
-                        }
-                        
-                        try await supabase.from("rally_requests")
-                            .delete()
-                            .eq("id", value: request.id.uuidString)
-                            .execute()
+                        try await approveRequestAtomically(request: request, rally: rally)
                     } catch {
-                        print("Failed to approve request \(request.id): \(error)")
+                        failures.append("\(rally.name): \(error.localizedDescription)")
                     }
                 }
             }
             
             onUpdate()
-            dismiss()
             isProcessing = false
+            if failures.isEmpty {
+                dismiss()
+            } else {
+                approvalErrorMessage = "Some requests failed to approve:\n" + failures.joined(separator: "\n")
+            }
         }
     }
 }
@@ -2106,14 +2137,35 @@ struct CreateRallySheet: View {
     private func createRally() {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         guard !trimmedName.isEmpty else { return }
+
+        if eventEnd < eventStart {
+            toastMessage = "End date must be on or after start date."
+            isError = true
+            showToast = true
+            return
+        }
+
+        if ProfanityFilter.containsObjectionableContent(trimmedName) ||
+            ProfanityFilter.containsObjectionableContent(description) ||
+            ProfanityFilter.containsObjectionableContent(waiverName) ||
+            ProfanityFilter.containsObjectionableContent(waiverContent) {
+            toastMessage = "Rally or waiver text contains objectionable content."
+            isError = true
+            showToast = true
+            return
+        }
         
         isSaving = true
         isError = false
         toastMessage = ""
         
         Task {
+            let rallyId = UUID()
+            var uploadedLogoPath: String? = nil
+            var insertedGroup = false
+            var insertedRally = false
+
             do {
-                let rallyId = UUID()
                 let dateFormatter = DateFormatter()
                 dateFormatter.dateFormat = "yyyy-MM-dd"
                 let startStr = dateFormatter.string(from: eventStart)
@@ -2122,8 +2174,8 @@ struct CreateRallySheet: View {
                 let costVal = Double(eventCost.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces))
                 let descVal = description.trimmingCharacters(in: .whitespaces).isEmpty ? nil : description.trimmingCharacters(in: .whitespaces)
                 
-                // Process & Upload Image if provided
-                var imageFileName: String? = "\(trimmedName).png"
+                // Process & Upload Image only if provided
+                var imageFileName: String? = nil
                 var finalImageData: Data? = nil
                 
                 if imageSource == .photoPicker {
@@ -2134,17 +2186,15 @@ struct CreateRallySheet: View {
                     }
                 } else if imageSource == .webLink {
                     let urlStr = webURLString.trimmingCharacters(in: .whitespaces)
-                    if !urlStr.isEmpty, let url = URL(string: urlStr) {
-                        do {
-                            let (data, _) = try await URLSession.shared.data(from: url)
-                            if let uiImg = UIImage(data: data) {
-                                finalImageData = uiImg.pngData()
-                            } else {
-                                finalImageData = data
-                            }
-                        } catch {
-                            print("Failed to download image from web link: \(error)")
+                    if !urlStr.isEmpty {
+                        guard let url = URL(string: urlStr) else {
+                            throw NSError(domain: "CreateRally", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid image URL."])
                         }
+                        let (data, _) = try await URLSession.shared.data(from: url)
+                        guard let uiImg = UIImage(data: data) else {
+                            throw NSError(domain: "CreateRally", code: -2, userInfo: [NSLocalizedDescriptionKey: "The URL did not return a valid image."])
+                        }
+                        finalImageData = uiImg.pngData()
                     }
                 }
                 
@@ -2157,7 +2207,9 @@ struct CreateRallySheet: View {
                             data: pngData,
                             options: FileOptions(contentType: "image/png", upsert: true)
                         )
+                    uploadedLogoPath = path
                     imageFileName = path
+                    invalidateCachedRallyLogo(for: trimmedName, imagePath: path)
                 }
                 
                 // STEP 1: Insert corresponding group into "groups" table FIRST (Foreign Key Requirement!)
@@ -2166,9 +2218,10 @@ struct CreateRallySheet: View {
                     name: trimmedName
                 )
                 
-                try await supabase.from("groups")
+                _ = try await supabase.from("groups")
                     .insert(groupInsert)
                     .execute()
+                insertedGroup = true
                 
                 // STEP 2: Insert rally into "rallies" table SECOND
                 let rallyInsert = RallyInsertRow(
@@ -2181,9 +2234,10 @@ struct CreateRallySheet: View {
                     event_cost: costVal
                 )
                 
-                try await supabase.from("rallies")
+                _ = try await supabase.from("rallies")
                     .insert(rallyInsert)
                     .execute()
+                insertedRally = true
                 
                 // STEP 3: Insert waiver into "waivers" table if enabled or content/title filled
                 let wName = waiverName.trimmingCharacters(in: .whitespaces)
@@ -2200,27 +2254,39 @@ struct CreateRallySheet: View {
                         waiver_content: finalWaiverContent
                     )
                     
-                    try await supabase.from("waivers")
+                    _ = try await supabase.from("waivers")
                         .insert(waiverInsert)
                         .execute()
                 }
                 
-                // STEP 4: Add admin as participant and group member
+                // STEP 4: Add admin as participant and group member (idempotent upsert)
                 let participant = RallyParticipantInsertRow(user_id: adminPerson.id, rally_id: rallyId)
-                try await supabase.from("rally_participants")
-                    .insert(participant)
+                _ = try await supabase.from("rally_participants")
+                    .upsert(participant, onConflict: "user_id,rally_id")
                     .execute()
                 
                 let groupMember = GroupMemberInsertRow(group_id: rallyId, user_id: adminPerson.id)
-                try await supabase.from("group_members")
-                    .insert(groupMember)
+                _ = try await supabase.from("group_members")
+                    .upsert(groupMember, onConflict: "group_id,user_id")
                     .execute()
                 
                 isSaving = false
                 onCreated()
                 dismiss()
             } catch {
-                print("Failed to create rally: \(error)")
+                // Best-effort rollback of partially created records
+                if insertedRally {
+                    _ = try? await supabase.from("waivers").delete().eq("rally_id", value: rallyId.uuidString).execute()
+                    _ = try? await supabase.from("rally_participants").delete().eq("rally_id", value: rallyId.uuidString).execute()
+                    _ = try? await supabase.from("rallies").delete().eq("id", value: rallyId.uuidString).execute()
+                }
+                if insertedGroup {
+                    _ = try? await supabase.from("group_members").delete().eq("group_id", value: rallyId.uuidString).execute()
+                    _ = try? await supabase.from("groups").delete().eq("id", value: rallyId.uuidString).execute()
+                }
+                if let logoPath = uploadedLogoPath {
+                    _ = try? await supabase.storage.from("RallyLogos").remove(paths: [logoPath])
+                }
                 toastMessage = "Failed to create rally: \(error.localizedDescription)"
                 isError = true
                 showToast = true
@@ -2341,7 +2407,11 @@ struct EditRallySheet: View {
                             } else {
                                 HStack {
                                     Spacer()
-                                    CachedRallyLogoView(name: rally.name)
+                                    CachedRallyLogoView(
+                                        name: rally.name,
+                                        imagePath: rally.eventImage,
+                                        skipWhenImagePathNil: true
+                                    )
                                         .scaledToFit()
                                         .frame(maxHeight: 120)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -2453,6 +2523,21 @@ struct EditRallySheet: View {
     private func saveChanges() {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         guard !trimmedName.isEmpty else { return }
+
+        if eventEnd < eventStart {
+            toastMessage = "End date must be on or after start date."
+            isError = true
+            showToast = true
+            return
+        }
+
+        if ProfanityFilter.containsObjectionableContent(trimmedName) ||
+            ProfanityFilter.containsObjectionableContent(description) {
+            toastMessage = "Rally text contains objectionable content."
+            isError = true
+            showToast = true
+            return
+        }
         
         isSaving = true
         isError = false
@@ -2479,17 +2564,15 @@ struct EditRallySheet: View {
                     }
                 } else if imageSource == .webLink {
                     let urlStr = webURLString.trimmingCharacters(in: .whitespaces)
-                    if !urlStr.isEmpty, let url = URL(string: urlStr) {
-                        do {
-                            let (data, _) = try await URLSession.shared.data(from: url)
-                            if let uiImg = UIImage(data: data) {
-                                finalImageData = uiImg.pngData()
-                            } else {
-                                finalImageData = data
-                            }
-                        } catch {
-                            print("Failed to download image from web link: \(error)")
+                    if !urlStr.isEmpty {
+                        guard let url = URL(string: urlStr) else {
+                            throw NSError(domain: "EditRally", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid image URL."])
                         }
+                        let (data, _) = try await URLSession.shared.data(from: url)
+                        guard let uiImg = UIImage(data: data) else {
+                            throw NSError(domain: "EditRally", code: -2, userInfo: [NSLocalizedDescriptionKey: "The URL did not return a valid image."])
+                        }
+                        finalImageData = uiImg.pngData()
                     }
                 }
                 
@@ -2503,6 +2586,8 @@ struct EditRallySheet: View {
                             options: FileOptions(contentType: "image/png", upsert: true)
                         )
                     imageFileName = path
+                    invalidateCachedRallyLogo(for: rally.name, imagePath: rally.eventImage)
+                    invalidateCachedRallyLogo(for: trimmedName, imagePath: path)
                 }
                 
                 let rallyUpdate = RallyUpdateRow(
@@ -2514,7 +2599,7 @@ struct EditRallySheet: View {
                     event_cost: costVal
                 )
                 
-                try await supabase.from("rallies")
+                _ = try await supabase.from("rallies")
                     .update(rallyUpdate)
                     .eq("id", value: rally.id.uuidString)
                     .execute()
@@ -2523,7 +2608,7 @@ struct EditRallySheet: View {
                     let name: String
                 }
                 
-                try? await supabase.from("groups")
+                _ = try await supabase.from("groups")
                     .update(GroupUpdateRow(name: trimmedName))
                     .eq("id", value: rally.id.uuidString)
                     .execute()
@@ -2532,7 +2617,6 @@ struct EditRallySheet: View {
                 onUpdated()
                 dismiss()
             } catch {
-                print("Failed to update rally: \(error)")
                 toastMessage = "Failed to update rally: \(error.localizedDescription)"
                 isError = true
                 showToast = true

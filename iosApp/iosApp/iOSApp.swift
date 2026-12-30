@@ -10,32 +10,34 @@ import Shared
 
 /// Main application delegate handling Firebase initialization and push notification registration.
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, MessagingDelegate {
+    private static var hasRequestedPushAuthorization = false
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         FirebaseApp.configure()
         
         UNUserNotificationCenter.current().delegate = self
         Messaging.messaging().delegate = self
+        return true
+    }
+
+    static func requestPushAuthorizationIfNeeded() {
+        guard !hasRequestedPushAuthorization else { return }
+        hasRequestedPushAuthorization = true
 
         let authOptions: UNAuthorizationOptions = [.alert, .badge, .sound]
         UNUserNotificationCenter.current().requestAuthorization(options: authOptions) { granted, _ in
             if granted {
                 DispatchQueue.main.async {
-                    application.registerForRemoteNotifications()
-                    
-                    // Explicitly fetch the token as well, in case the delegate doesn't fire for cached tokens
-                    Messaging.messaging().token { token, error in
+                    UIApplication.shared.registerForRemoteNotifications()
+                    Messaging.messaging().register { error in
                         if let error = error {
-                            print("Error fetching FCM registration token: \(error)")
-                        } else if let token = token {
-                            PushNotificationManager.shared.registerToken(token: token, deviceType: "ios")
+                            print("Error registering with Firebase Messaging: \(error)")
                         }
                     }
                 }
             }
         }
-        
-        return true
     }
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

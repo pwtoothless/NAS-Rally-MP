@@ -100,6 +100,7 @@ struct ContentView: View {
         .onAppear {
             UITabBar.appearance().tintColor = UIColor(person.themeColor)
             observeInAppBanner()
+            AppDelegate.requestPushAuthorizationIfNeeded()
         }
         .onChange(of: person.theme) {
             UITabBar.appearance().tintColor = UIColor(person.themeColor)

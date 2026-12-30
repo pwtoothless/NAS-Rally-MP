@@ -35,13 +35,23 @@ struct RalliesView: View {
                             .foregroundColor(.secondary)
                     }
                     .frame(maxHeight: .infinity)
+                } else if allRallies.isEmpty {
+                    ContentUnavailableView(
+                        "No Rallies Available",
+                        systemImage: "car.2",
+                        description: Text("Check back soon for upcoming NAS Rally events.")
+                    )
                 } else {
                     List(allRallies) { rally in
                         Button(action: {
                             selectedRally = rally
                         }) {
                             HStack(spacing: 14) {
-                                CachedRallyLogoView(name: rally.name)
+                                CachedRallyLogoView(
+                                    name: rally.name,
+                                    imagePath: rally.event_image,
+                                    skipWhenImagePathNil: true
+                                )
                                     .scaledToFit()
                                     .frame(width: 50, height: 50)
                                     .clipShape(Circle())
@@ -106,6 +116,9 @@ struct RalliesView: View {
                 .value
             self.allRallies = rows
             self.pendingRequestIds = await fetchPendingRallyRequestIds(for: person.id)
+            if let refreshedPerson = try? await fetchCurrentProfile() {
+                self.person = refreshedPerson
+            }
         } catch {
             print("Error loading rallies: \(error)")
         }
@@ -136,7 +149,11 @@ struct RallyUserDetailSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(alignment: .top) {
-                    CachedRallyLogoView(name: rally.name)
+                    CachedRallyLogoView(
+                        name: rally.name,
+                        imagePath: rally.event_image,
+                        skipWhenImagePathNil: true
+                    )
                         .scaledToFit()
                         .frame(width: 90, height: 90)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -343,6 +360,13 @@ struct RallyUserDetailSheet: View {
                 toastMessage = "Join request sent to Admin!"
                 showToast = true
 
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                showToast = false
+                dismiss()
+            } catch let error as PostgrestError where error.code == "23505" {
+                onRequestSent()
+                toastMessage = "Join request is already pending."
+                showToast = true
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 showToast = false
                 dismiss()

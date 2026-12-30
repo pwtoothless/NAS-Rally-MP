@@ -170,13 +170,25 @@ struct ChatView: View {
             await MainActor.run {
                 self.blockedUserIds = blocked
                 self.availableRallies = rows
-                for row in rows where self.viewModels[row.id] == nil {
-                    self.viewModels[row.id] = ChatViewModel(client: supabase, groupId: row.id)
+                let validIds = Set(rows.map(\.id))
+                for (gid, vm) in self.viewModels where !validIds.contains(gid) {
+                    vm.unsubscribe()
+                    self.viewModels.removeValue(forKey: gid)
+                }
+                for row in rows {
+                    if let existing = self.viewModels[row.id] {
+                        existing.ensureSubscribed()
+                    } else {
+                        self.viewModels[row.id] = ChatViewModel(client: supabase, groupId: row.id)
+                    }
+                }
+                if let currentId = selectedRallyID, !validIds.contains(currentId) {
+                    selectedRallyID = nil
                 }
                 if selectedRallyID == nil, let first = rows.first {
                     selectedRallyID = first.id
                 }
-                if selectedRallyID == nil && isPortrait {
+                if selectedRallyID == nil && !rows.isEmpty && isPortrait {
                     isSidebarPresented = true
                 }
             }
