@@ -95,22 +95,20 @@ fun ChatView(person: PersonInfo) {
     val unreadCounts by NotificationManager.unreadCounts.collectAsState()
 
     LaunchedEffect(person.id) {
-        if (!person.isTestUser) {
-            isLoading = true
-            try {
-                availableGroups = supabase.from("groups")
-                    .select(Columns.raw("id, name, group_members!inner(user_id)")) {
-                        filter {
-                            eq("group_members.user_id", person.id)
-                        }
+        isLoading = true
+        try {
+            availableGroups = supabase.from("groups")
+                .select(Columns.raw("id, name, group_members!inner(user_id)")) {
+                    filter {
+                        eq("group_members.user_id", person.id)
                     }
-                    .decodeList<GroupRow>()
-                blockedUserIds = fetchBlockedUserIds(person.id)
-            } catch (e: Exception) {
-                println("Error loading groups: ${e.message}")
-            } finally {
-                isLoading = false
-            }
+                }
+                .decodeList<GroupRow>()
+            blockedUserIds = fetchBlockedUserIds(person.id)
+        } catch (e: Exception) {
+            println("Error loading groups: ${e.message}")
+        } finally {
+            isLoading = false
         }
     }
 

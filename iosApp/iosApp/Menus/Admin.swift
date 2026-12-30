@@ -2206,17 +2206,15 @@ struct CreateRallySheet: View {
                 }
                 
                 // STEP 4: Add admin as participant and group member
-                if !adminPerson.isTestUser {
-                    let participant = RallyParticipantInsertRow(user_id: adminPerson.id, rally_id: rallyId)
-                    try await supabase.from("rally_participants")
-                        .insert(participant)
-                        .execute()
-                    
-                    let groupMember = GroupMemberInsertRow(group_id: rallyId, user_id: adminPerson.id)
-                    try await supabase.from("group_members")
-                        .insert(groupMember)
-                        .execute()
-                }
+                let participant = RallyParticipantInsertRow(user_id: adminPerson.id, rally_id: rallyId)
+                try await supabase.from("rally_participants")
+                    .insert(participant)
+                    .execute()
+                
+                let groupMember = GroupMemberInsertRow(group_id: rallyId, user_id: adminPerson.id)
+                try await supabase.from("group_members")
+                    .insert(groupMember)
+                    .execute()
                 
                 isSaving = false
                 onCreated()

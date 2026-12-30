@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var showDeleteConfirmStep1 = false
     @State private var showDeleteConfirmStep2 = false
     @State private var isDeletingOrLoggingOut = false
+    @State private var viewingLegalDoc: LegalDocumentType? = nil
 
     var body: some View {
         NavigationStack {
@@ -71,56 +72,54 @@ struct SettingsView: View {
                             }
                         }
 
-                        if !person.isTestUser {
-                            Button(action: { showChangePassword = true }) {
-                                HStack {
-                                    Image(systemName: "lock.fill")
-                                        .foregroundColor(person.themeColor)
-                                        .padding(.leading, 10)
-                                    Text("Change Password")
-                                        .foregroundColor(.primary)
-                                        .padding(.leading, 8)
-                                }
-                            }
-
-                            Button(action: { showBlockedUsers = true }) {
-                                HStack {
-                                    Image(systemName: "hand.raised.fill")
-                                        .foregroundColor(person.themeColor)
-                                        .padding(.leading, 10)
-                                    Text("Blocked Users")
-                                        .foregroundColor(.primary)
-                                        .padding(.leading, 8)
-                                }
-                            }
-
-                            Toggle(isOn: Binding(
-                                get: { person.aiSummariesEnabled },
-                                set: { enabled in
-                                    person.aiSummariesEnabled = enabled
-                                    Task {
-                                        await updateAISummariesEnabled(personID: person.id, enabled: enabled)
-                                    }
-                                }
-                            )) {
-                                HStack {
-                                    Image(systemName: "sparkles")
-                                        .foregroundColor(person.themeColor)
-                                        .padding(.leading, 10)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("AI Summaries")
-                                        Text("Processed via OpenRouter")
-                                            .font(.caption2)
-                                            .foregroundColor(.secondary)
-                                    }
+                        Button(action: { showChangePassword = true }) {
+                            HStack {
+                                Image(systemName: "lock.fill")
+                                    .foregroundColor(person.themeColor)
+                                    .padding(.leading, 10)
+                                Text("Change Password")
+                                    .foregroundColor(.primary)
                                     .padding(.leading, 8)
+                            }
+                        }
+
+                        Button(action: { showBlockedUsers = true }) {
+                            HStack {
+                                Image(systemName: "hand.raised.fill")
+                                    .foregroundColor(person.themeColor)
+                                    .padding(.leading, 10)
+                                Text("Blocked Users")
+                                    .foregroundColor(.primary)
+                                    .padding(.leading, 8)
+                            }
+                        }
+
+                        Toggle(isOn: Binding(
+                            get: { person.aiSummariesEnabled },
+                            set: { enabled in
+                                person.aiSummariesEnabled = enabled
+                                Task {
+                                    await updateAISummariesEnabled(personID: person.id, enabled: enabled)
                                 }
+                            }
+                        )) {
+                            HStack {
+                                Image(systemName: "sparkles")
+                                    .foregroundColor(person.themeColor)
+                                    .padding(.leading, 10)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("AI Summaries")
+                                    Text("Processed via OpenRouter")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                .padding(.leading, 8)
                             }
                         }
                     }
 
                     Section(header: Text("Legal")) {
-                        Link(destination: LegalLinks.privacyPolicyURL) {
+                        Button(action: { viewingLegalDoc = .privacyPolicy }) {
                             HStack {
                                 Image(systemName: "hand.raised.square.fill")
                                     .foregroundColor(person.themeColor)
@@ -129,13 +128,13 @@ struct SettingsView: View {
                                     .foregroundColor(.primary)
                                     .padding(.leading, 8)
                                 Spacer()
-                                Image(systemName: "arrow.up.right.square")
+                                Image(systemName: "chevron.right")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                         }
 
-                        Link(destination: LegalLinks.termsOfServiceURL) {
+                        Button(action: { viewingLegalDoc = .termsOfService }) {
                             HStack {
                                 Image(systemName: "doc.text.fill")
                                     .foregroundColor(person.themeColor)
@@ -144,7 +143,7 @@ struct SettingsView: View {
                                     .foregroundColor(.primary)
                                     .padding(.leading, 8)
                                 Spacer()
-                                Image(systemName: "arrow.up.right.square")
+                                Image(systemName: "chevron.right")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -164,33 +163,31 @@ struct SettingsView: View {
                         }
                     }
 
-                    if !person.isTestUser {
-                        Section(header: Text("Danger Zone").foregroundColor(.red)) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Account Deletion")
-                                    .font(.headline)
-                                    .foregroundColor(.red)
-                                Text("Permanently delete your account, login credentials, profile data, and uploaded photos.")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
+                    Section(header: Text("Danger Zone").foregroundColor(.red)) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Account Deletion")
+                                .font(.headline)
+                                .foregroundColor(.red)
+                            Text("Permanently delete your account, login credentials, profile data, and uploaded photos.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
 
-                                Button(role: .destructive, action: {
-                                    showDeleteConfirmStep1 = true
-                                }) {
-                                    HStack {
-                                        Spacer()
-                                        Text("Delete Account")
-                                            .bold()
-                                        Spacer()
-                                    }
+                            Button(role: .destructive, action: {
+                                showDeleteConfirmStep1 = true
+                            }) {
+                                HStack {
+                                    Spacer()
+                                    Text("Delete Account")
+                                        .bold()
+                                    Spacer()
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.red)
-                                .disabled(isDeletingOrLoggingOut)
-                                .padding(.top, 4)
                             }
-                            .padding(.vertical, 4)
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                            .disabled(isDeletingOrLoggingOut)
+                            .padding(.top, 4)
                         }
+                        .padding(.vertical, 4)
                     }
                 }
                 .glassEffectCompat(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -199,6 +196,9 @@ struct SettingsView: View {
                 }
                 .sheet(isPresented: $showBlockedUsers) {
                     BlockedUsersSheet(currentUserId: person.id)
+                }
+                .sheet(item: $viewingLegalDoc) { docType in
+                    LegalDocumentViewerSheet(documentType: docType)
                 }
                 .alert("Delete Your Account?", isPresented: $showDeleteConfirmStep1) {
                     Button("Continue", role: .destructive) {
@@ -223,9 +223,7 @@ struct SettingsView: View {
     private func performLogout() {
         isDeletingOrLoggingOut = true
         Task {
-            if !person.isTestUser {
-                try? await supabase.auth.signOut()
-            }
+            try? await supabase.auth.signOut()
             await MainActor.run {
                 isDeletingOrLoggingOut = false
                 onLogout()

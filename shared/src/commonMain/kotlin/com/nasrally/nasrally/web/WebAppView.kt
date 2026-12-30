@@ -84,6 +84,9 @@ import com.nasrally.nasrally.AuthResult
 import com.nasrally.nasrally.ChatViewModel
 import com.nasrally.nasrally.DatabaseRally
 import com.nasrally.nasrally.GroupRow
+import com.nasrally.nasrally.LegalDocumentType
+import com.nasrally.nasrally.LegalDocumentsManager
+import com.nasrally.nasrally.LegalLinks
 import com.nasrally.nasrally.Message
 import com.nasrally.nasrally.PersonInfo
 import com.nasrally.nasrally.RallyParticipantRow
@@ -105,6 +108,9 @@ import com.nasrally.nasrally.updateTheme
 import com.nasrally.nasrally.views.AdminView
 import com.nasrally.nasrally.views.AsyncImage
 import com.nasrally.nasrally.views.IDView
+import com.nasrally.nasrally.views.LegalDocumentViewerDialog
+import com.nasrally.nasrally.views.LegalPolicyReviewDialog
+import com.nasrally.nasrally.views.LegalUpdateBanner
 import com.nasrally.nasrally.views.MessageBubble
 import com.nasrally.nasrally.views.OnboardingFlowContainer
 import com.nasrally.nasrally.views.ReadReceiptsDialog
@@ -427,21 +433,8 @@ private fun WebLoginForm(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = onSwitchToSignup) {
-                Text("Need an account? Sign up")
-            }
-
-            OutlinedButton(
-                onClick = { onLoginSuccess(PersonInfo.testUser) },
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Use Test User", fontSize = 12.sp)
-            }
+        TextButton(onClick = onSwitchToSignup) {
+            Text("Need an account? Sign up")
         }
     }
 }
@@ -616,8 +609,17 @@ fun WebContentView(
     var themeMenuExpanded by remember { mutableStateOf(false) }
     var showSelfDeleteConfirmStep1 by remember { mutableStateOf(false) }
     var showSelfDeleteConfirmStep2 by remember { mutableStateOf(false) }
+    val pendingLegalUpdates by LegalDocumentsManager.pendingUpdates.collectAsState()
+    var showLegalReviewDialog by remember { mutableStateOf(false) }
     val platformName = remember { getPlatform().name }
     val isDesktop = remember(platformName) { platformName.contains("Java", ignoreCase = true) || platformName.contains("JVM", ignoreCase = true) }
+
+    LaunchedEffect(personInfo.id) {
+        LegalDocumentsManager.checkForUpdates(
+            userId = personInfo.id,
+            userHasAcceptedExistingTos = personInfo.tos
+        )
+    }
 
     Row(modifier = Modifier.fillMaxSize()) {
         // Left Web/Desktop Navigation Sidebar
@@ -695,9 +697,7 @@ fun WebContentView(
                         ) {
                             var sidebarAvatarUrl by remember { mutableStateOf<String?>(null) }
                             LaunchedEffect(personInfo.id) {
-                                if (!personInfo.isTestUser) {
-                                    sidebarAvatarUrl = getProfileImageURL(personInfo.id)
-                                }
+                                sidebarAvatarUrl = getProfileImageURL(personInfo.id)
                             }
                             AsyncImage(
                                 url = sidebarAvatarUrl,
@@ -906,7 +906,7 @@ fun WebContentView(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (personInfo.isTestUser) "Test Profile" else "Active Session",
+                                    text = "Active Session",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -918,6 +918,38 @@ fun WebContentView(
             }
 
             // Bounded Max-Width Content Bounding Container
+            pendingLegalUpdates?.takeIf { it.hasUpdates }?.let { updates ->
+                LegalUpdateBanner(
+                    pendingUpdates = updates,
+                    onReviewClick = { showLegalReviewDialog = true }
+                )
+            }
+
+            if (showLegalReviewDialog) {
+                pendingLegalUpdates?.takeIf { it.hasUpdates }?.let { updates ->
+                    LegalPolicyReviewDialog(
+                        pendingUpdates = updates,
+                        onAgree = {
+                            LegalDocumentsManager.acceptAll(
+                                userId = personInfo.id,
+                                tosDocument = updates.tosDocument,
+                                privacyDocument = updates.privacyDocument
+                            )
+                            showLegalReviewDialog = false
+                        },
+                        onDeny = {
+                            showLegalReviewDialog = false
+                            scope.launch {
+                                LegalDocumentsManager.clearPendingUpdates()
+                                logout()
+                                onLogout()
+                            }
+                        },
+                        onDismiss = { showLegalReviewDialog = false }
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1038,9 +1070,7 @@ fun WebHomeView(
     var profileImageUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(personInfo.id) {
-        if (!personInfo.isTestUser) {
-            profileImageUrl = getProfileImageURL(personInfo.id)
-        }
+        profileImageUrl = getProfileImageURL(personInfo.id)
     }
 
     Column(
@@ -1213,55 +1243,22 @@ fun WebRalliesView(personInfo: PersonInfo) {
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(personInfo.id) {
-        if (!personInfo.isTestUser) {
-            isLoading = true
-            try {
-                allRallies = supabase.from("rallies")
-                    .select()
-                    .decodeList<DatabaseRally>()
-                if (allRallies.isNotEmpty()) {
-                    selectedRally = allRallies.first()
-                }
-            } catch (e: Exception) {
-                println("Error loading rallies: ${e.message}")
-            } finally {
-                isLoading = false
+        isLoading = true
+        try {
+            allRallies = supabase.from("rallies")
+                .select()
+                .decodeList<DatabaseRally>()
+            if (allRallies.isNotEmpty()) {
+                selectedRally = allRallies.first()
             }
+        } catch (e: Exception) {
+            println("Error loading rallies: ${e.message}")
+        } finally {
+            isLoading = false
         }
     }
 
-    if (personInfo.isTestUser) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.padding(32.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DirectionsCar,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Test User Profile Active",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Live rally events from Supabase database are disabled for the local test profile.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    } else if (isLoading && allRallies.isEmpty()) {
+    if (isLoading && allRallies.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
@@ -1519,24 +1516,22 @@ fun WebChatView(personInfo: PersonInfo) {
     var isLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(personInfo.id) {
-        if (!personInfo.isTestUser) {
-            isLoading = true
-            try {
-                availableGroups = supabase.from("groups")
-                    .select(Columns.raw("id, name, group_members!inner(user_id)")) {
-                        filter {
-                            eq("group_members.user_id", personInfo.id)
-                        }
+        isLoading = true
+        try {
+            availableGroups = supabase.from("groups")
+                .select(Columns.raw("id, name, group_members!inner(user_id)")) {
+                    filter {
+                        eq("group_members.user_id", personInfo.id)
                     }
-                    .decodeList<GroupRow>()
-                if (availableGroups.isNotEmpty()) {
-                    selectedGroup = availableGroups.first()
                 }
-            } catch (e: Exception) {
-                println("Error loading groups: ${e.message}")
-            } finally {
-                isLoading = false
+                .decodeList<GroupRow>()
+            if (availableGroups.isNotEmpty()) {
+                selectedGroup = availableGroups.first()
             }
+        } catch (e: Exception) {
+            println("Error loading groups: ${e.message}")
+        } finally {
+            isLoading = false
         }
     }
 
@@ -2055,7 +2050,8 @@ fun WebSettingsView(
     onUpdatePerson: (PersonInfo) -> Unit,
     onLogout: () -> Unit
 ) {
-    var selectedSection by remember { mutableStateOf(0) } // 0=Profile, 1=ID
+    var selectedSection by remember { mutableStateOf(0) } // 0=Profile, 1=ID, 2=Legal
+    var viewingLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -2070,14 +2066,45 @@ fun WebSettingsView(
             ) {
                 Tab(selected = selectedSection == 0, onClick = { selectedSection = 0 }, text = { Text("Profile Editor") })
                 Tab(selected = selectedSection == 1, onClick = { selectedSection = 1 }, text = { Text("Verify ID") })
+                Tab(selected = selectedSection == 2, onClick = { selectedSection = 2 }, text = { Text("Legal") })
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedSection) {
                     0 -> ProfileView(person = personInfo, onUpdatePerson = onUpdatePerson)
                     1 -> IDView(person = personInfo)
+                    2 -> Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Legal Policies",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Policies are loaded live from the public read-only legal storage bucket.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { viewingLegalDoc = LegalDocumentType.PRIVACY_POLICY }) {
+                                Text("View Privacy Policy")
+                            }
+                            Button(onClick = { viewingLegalDoc = LegalDocumentType.TERMS_OF_SERVICE }) {
+                                Text("View Terms of Service")
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    viewingLegalDoc?.let { docType ->
+        LegalDocumentViewerDialog(
+            documentType = docType,
+            onDismiss = { viewingLegalDoc = null }
+        )
     }
 }

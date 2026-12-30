@@ -5,6 +5,192 @@
 
 import SwiftUI
 
+// MARK: - Auth Form Components
+
+private enum AuthField: Hashable {
+    case name
+    case email
+    case password
+    case confirmPassword
+}
+
+/// Modern rounded input field used across the login and signup forms.
+private struct AuthInputField: View {
+    let icon: String
+    let placeholder: String
+    @Binding var text: String
+    var isSecure: Bool = false
+    var showText: Binding<Bool>? = nil
+    var keyboardType: UIKeyboardType = .default
+    var textContentType: UITextContentType? = nil
+    var submitLabel: SubmitLabel = .next
+    var onSubmit: () -> Void = {}
+    @FocusState.Binding var focusedField: AuthField?
+    let field: AuthField
+
+    private var isFocused: Bool {
+        focusedField == field
+    }
+
+    private var isRevealed: Bool {
+        showText?.wrappedValue ?? false
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isFocused ? Color.accentColor : Color.secondary)
+                .frame(width: 20)
+
+            Group {
+                if isSecure && !isRevealed {
+                    SecureField(placeholder, text: $text)
+                } else {
+                    TextField(placeholder, text: $text)
+                }
+            }
+            .focused($focusedField, equals: field)
+            .keyboardType(keyboardType)
+            .textContentType(textContentType)
+            .textInputAutocapitalization(field == .name ? .words : .never)
+            .autocorrectionDisabled(field != .name)
+            .submitLabel(submitLabel)
+            .onSubmit(onSubmit)
+            .font(.body)
+
+            if isSecure, let showText = showText {
+                Button {
+                    showText.wrappedValue.toggle()
+                } label: {
+                    Image(systemName: showText.wrappedValue ? "eye.slash" : "eye")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showText.wrappedValue ? "Hide password" : "Show password")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(
+                    isFocused ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.08),
+                    lineWidth: isFocused ? 1.5 : 1
+                )
+        )
+        .animation(.easeInOut(duration: 0.15), value: isFocused)
+    }
+}
+
+/// Inline error message displayed above a form's primary action.
+private struct AuthErrorBanner: View {
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.footnote)
+            Text(message)
+                .font(.footnote)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundStyle(.red)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.red.opacity(0.1))
+        )
+    }
+}
+
+/// Primary filled call-to-action button with a loading state.
+private struct AuthPrimaryButton: View {
+    let title: String
+    let loadingTitle: String
+    let isLoading: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if isLoading {
+                    ProgressView()
+                        .tint(.white)
+                }
+                Text(isLoading ? loadingTitle : title)
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .foregroundStyle(.white)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.accentColor)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled || isLoading)
+        .opacity(isEnabled ? 1 : 0.5)
+        .animation(.easeInOut(duration: 0.2), value: isEnabled)
+    }
+}
+
+/// Horizontal "or" divider between primary and secondary auth actions.
+private struct AuthOrDivider: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(height: 1)
+            Text("or")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(height: 1)
+        }
+    }
+}
+
+/// Legal links footer shared by the auth screens.
+private struct AuthLegalFooter: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Link("Privacy Policy", destination: LegalLinks.privacyPolicyURL)
+            Text("•")
+                .foregroundStyle(.secondary)
+            Link("Terms of Service", destination: LegalLinks.termsOfServiceURL)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Subtle branded background used behind the auth forms.
+private struct AuthBackground: View {
+    var body: some View {
+        LinearGradient(
+            colors: [
+                Color.accentColor.opacity(0.14),
+                Color(uiColor: .systemBackground)
+            ],
+            startPoint: .top,
+            endPoint: .center
+        )
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Login
+
 struct LoginView: View {
     @Binding var person: PersonInfo
     @State private var EmailInput = ""
@@ -12,85 +198,106 @@ struct LoginView: View {
     @State private var loginErrorMessage = ""
     @State private var isLoggingIn = false
     @State private var showForgotPasswordAlert = false
+    @State private var showPassword = false
+    @FocusState private var focusedField: AuthField?
+
+    private var isFormValid: Bool {
+        !EmailInput.trimmingCharacters(in: .whitespaces).isEmpty && !PassInput.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
-            VStack {
-                Text("Login")
-                    .font(.largeTitle)
+            ZStack {
+                AuthBackground()
 
-                VStack {
-                    CachedRallyLogoView(name: "NAS Rally")
-                        .scaledToFit()
-                        .frame(width: 300, height: 100)
+                ScrollView {
+                    VStack(spacing: 24) {
+                        header
 
-                    TextField("Email", text: $EmailInput)
-                        .textFieldStyle(.roundedBorder)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.emailAddress)
-                        .autocorrectionDisabled()
-                    SecureField("Password", text: $PassInput)
-                        .textFieldStyle(.roundedBorder)
+                        VStack(spacing: 14) {
+                            AuthInputField(
+                                icon: "envelope",
+                                placeholder: "Email",
+                                text: $EmailInput,
+                                keyboardType: .emailAddress,
+                                textContentType: .emailAddress,
+                                submitLabel: .next,
+                                onSubmit: { focusedField = .password },
+                                focusedField: $focusedField,
+                                field: .email
+                            )
 
-                    if !loginErrorMessage.isEmpty {
-                        Text(loginErrorMessage)
-                            .foregroundStyle(.red)
-                            .font(.callout)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .padding(.horizontal, 25)
-
-                HStack {
-                    Button(isLoggingIn ? "Logging In" : "Login") {
-                        loginErrorMessage = ""
-                        isLoggingIn = true
-
-                        Task {
-                            let result = await login(Email: EmailInput, Password: PassInput)
-
-                            switch result {
-                            case .success(let loggedInPerson):
-                                person = loggedInPerson
-                            case .failure(let message):
-                                loginErrorMessage = message
-                            }
-
-                            isLoggingIn = false
+                            AuthInputField(
+                                icon: "lock",
+                                placeholder: "Password",
+                                text: $PassInput,
+                                isSecure: true,
+                                showText: $showPassword,
+                                textContentType: .password,
+                                submitLabel: .go,
+                                onSubmit: attemptLogin,
+                                focusedField: $focusedField,
+                                field: .password
+                            )
                         }
+
+                        if !loginErrorMessage.isEmpty {
+                            AuthErrorBanner(message: loginErrorMessage)
+                        }
+
+                        AuthPrimaryButton(
+                            title: "Sign In",
+                            loadingTitle: "Signing In...",
+                            isLoading: isLoggingIn,
+                            isEnabled: isFormValid,
+                            action: attemptLogin
+                        )
+
+                        AuthOrDivider()
+
+                        NavigationLink(destination: SignupView(person: $person)) {
+                            Text("Create an Account")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                                .foregroundStyle(Color.accentColor)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.08))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(Color.accentColor.opacity(0.5), lineWidth: 1.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button("Forgot Password?") {
+                            showForgotPasswordAlert = true
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+
+                        AuthLegalFooter()
+                            .padding(.top, 8)
                     }
-                    .frame(width: 100, height: 75)
-                    .disabled(isLoggingIn || EmailInput.isEmpty || PassInput.isEmpty)
-
-                    Text("Or")
-                    NavigationLink("Signup", destination: SignupView(person: $person))
+                    .padding(.horizontal, 24)
+                    .padding(.top, 32)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 480)
+                    .frame(maxWidth: .infinity)
                 }
-
-                Button("Forgot Password?") {
-                    showForgotPasswordAlert = true
-                }
-                .font(.subheadline)
-                .padding(.top, 4)
-
-                HStack(spacing: 12) {
-                    Link("Privacy Policy", destination: LegalLinks.privacyPolicyURL)
-                    Text("•").foregroundStyle(.secondary)
-                    Link("Terms of Service", destination: LegalLinks.termsOfServiceURL)
-                }
-                .font(.caption)
-                .padding(.top, 12)
-
-                Spacer()
+                .scrollDismissesKeyboard(.interactively)
             }
-            #if DEBUG
-            .overlay(alignment: .bottomTrailing) {
-                Button("Test User") {
-                    loadTestUser()
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        focusedField = nil
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .padding()
             }
-            #endif
             .alert("Reset Your Password", isPresented: $showForgotPasswordAlert) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -99,12 +306,49 @@ struct LoginView: View {
         }
     }
 
-    private func loadTestUser() {
+    private var header: some View {
+        VStack(spacing: 12) {
+            CachedRallyLogoView(name: "NAS Rally")
+                .scaledToFit()
+                .frame(width: 240, height: 84)
+
+            VStack(spacing: 6) {
+                Text("Welcome Back")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.primary)
+
+                Text("Sign in to continue to NAS Rally")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private func attemptLogin() {
+        guard isFormValid, !isLoggingIn else { return }
+        focusedField = nil
         loginErrorMessage = ""
-        isLoggingIn = false
-        person = .testUser
+        isLoggingIn = true
+
+        let email = EmailInput.trimmingCharacters(in: .whitespaces)
+
+        Task {
+            let result = await login(Email: email, Password: PassInput)
+
+            switch result {
+            case .success(let loggedInPerson):
+                person = loggedInPerson
+            case .failure(let message):
+                loginErrorMessage = message
+            }
+
+            isLoggingIn = false
+        }
     }
 }
+
+// MARK: - Signup
 
 enum OnboardingStep {
     case signup
@@ -116,6 +360,7 @@ enum OnboardingStep {
 
 struct SignupView: View {
     @Binding var person: PersonInfo
+    @Environment(\.dismiss) private var dismiss
     @State private var NameInput = ""
     @State private var EmailInput = ""
     @State private var PassInput = ""
@@ -125,12 +370,20 @@ struct SignupView: View {
     @State private var isSigningUp = false
     @State private var signupStep: OnboardingStep = .signup
     @State private var currentPerson: PersonInfo? = nil
+    @State private var showPassword = false
+    @FocusState private var focusedField: AuthField?
 
     private var personBinding: Binding<PersonInfo> {
         Binding(
             get: { currentPerson ?? person },
             set: { updated in currentPerson = updated }
         )
+    }
+
+    private var isFormValid: Bool {
+        !NameInput.trimmingCharacters(in: .whitespaces).isEmpty
+            && !EmailInput.trimmingCharacters(in: .whitespaces).isEmpty
+            && !PassInput.isEmpty
     }
 
     var body: some View {
@@ -170,76 +423,151 @@ struct SignupView: View {
     }
 
     private var signupForm: some View {
-        VStack {
-            Text("Signup")
-                .font(.largeTitle)
+        ZStack {
+            AuthBackground()
 
-            VStack {
-                CachedRallyLogoView(name: "NAS Rally")
-                    .scaledToFit()
-                    .frame(width: 300, height: 100)
+            ScrollView {
+                VStack(spacing: 24) {
+                    VStack(spacing: 12) {
+                        CachedRallyLogoView(name: "NAS Rally")
+                            .scaledToFit()
+                            .frame(width: 240, height: 84)
 
-                TextField("Name", text: $NameInput)
-                    .textFieldStyle(.roundedBorder)
-                TextField("Email", text: $EmailInput)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    .autocorrectionDisabled()
-                SecureField("Password", text: $PassInput)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("Confirm Password", text: $ConfirmPassInput)
-                    .textFieldStyle(.roundedBorder)
+                        VStack(spacing: 6) {
+                            Text("Create Your Account")
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundStyle(.primary)
 
-                if showPasswordMismatch {
-                    Text("Passwords do not match")
-                        .foregroundStyle(.red)
-                }
-
-                if !signupErrorMessage.isEmpty {
-                    Text(signupErrorMessage)
-                        .foregroundStyle(.red)
-                        .font(.callout)
-                        .multilineTextAlignment(.center)
-                }
-            }
-            .padding(.horizontal, 25)
-
-            Button(isSigningUp ? "Signing Up" : "Signup") {
-                if PassInput == ConfirmPassInput {
-                    showPasswordMismatch = false
-                    signupErrorMessage = ""
-                    isSigningUp = true
-
-                    Task {
-                        let result = await signup(Name: NameInput, Email: EmailInput, Password: PassInput)
-
-                        switch result {
-                        case .success(let signedUpPerson):
-                            currentPerson = signedUpPerson
-                            signupStep = .tos
-                        case .failure(let message):
-                            signupErrorMessage = message
+                            Text("Join the NAS Rally community")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
                         }
-
-                        isSigningUp = false
                     }
-                } else {
-                    showPasswordMismatch = true
-                    signupErrorMessage = ""
+
+                    VStack(spacing: 14) {
+                        AuthInputField(
+                            icon: "person",
+                            placeholder: "Name",
+                            text: $NameInput,
+                            textContentType: .name,
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .email },
+                            focusedField: $focusedField,
+                            field: .name
+                        )
+
+                        AuthInputField(
+                            icon: "envelope",
+                            placeholder: "Email",
+                            text: $EmailInput,
+                            keyboardType: .emailAddress,
+                            textContentType: .emailAddress,
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .password },
+                            focusedField: $focusedField,
+                            field: .email
+                        )
+
+                        AuthInputField(
+                            icon: "lock",
+                            placeholder: "Password",
+                            text: $PassInput,
+                            isSecure: true,
+                            showText: $showPassword,
+                            textContentType: .newPassword,
+                            submitLabel: .next,
+                            onSubmit: { focusedField = .confirmPassword },
+                            focusedField: $focusedField,
+                            field: .password
+                        )
+
+                        AuthInputField(
+                            icon: "lock.shield",
+                            placeholder: "Confirm Password",
+                            text: $ConfirmPassInput,
+                            isSecure: true,
+                            showText: $showPassword,
+                            textContentType: .newPassword,
+                            submitLabel: .go,
+                            onSubmit: attemptSignup,
+                            focusedField: $focusedField,
+                            field: .confirmPassword
+                        )
+                    }
+
+                    if showPasswordMismatch {
+                        AuthErrorBanner(message: "Passwords do not match")
+                    }
+
+                    if !signupErrorMessage.isEmpty {
+                        AuthErrorBanner(message: signupErrorMessage)
+                    }
+
+                    AuthPrimaryButton(
+                        title: "Sign Up",
+                        loadingTitle: "Signing Up...",
+                        isLoading: isSigningUp,
+                        isEnabled: isFormValid,
+                        action: attemptSignup
+                    )
+
+                    Button("Already have an account? Sign In") {
+                        dismiss()
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+
+                    AuthLegalFooter()
+                        .padding(.top, 8)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 24)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    focusedField = nil
                 }
             }
-            .frame(width: 100, height: 75)
-            .disabled(isSigningUp || NameInput.isEmpty || EmailInput.isEmpty || PassInput.isEmpty)
+        }
+    }
 
-            HStack(spacing: 12) {
-                Link("Privacy Policy", destination: LegalLinks.privacyPolicyURL)
-                Text("•").foregroundStyle(.secondary)
-                Link("Terms of Service", destination: LegalLinks.termsOfServiceURL)
+    private func attemptSignup() {
+        guard isFormValid, !isSigningUp else { return }
+        focusedField = nil
+
+        if PassInput == ConfirmPassInput {
+            showPasswordMismatch = false
+            signupErrorMessage = ""
+            isSigningUp = true
+
+            let name = NameInput.trimmingCharacters(in: .whitespaces)
+            let email = EmailInput.trimmingCharacters(in: .whitespaces)
+
+            Task {
+                let result = await signup(Name: name, Email: email, Password: PassInput)
+
+                switch result {
+                case .success(let signedUpPerson):
+                    currentPerson = signedUpPerson
+                    signupStep = .tos
+                case .failure(let message):
+                    signupErrorMessage = message
+                }
+
+                isSigningUp = false
             }
-            .font(.caption)
-
-            Spacer()
+        } else {
+            showPasswordMismatch = true
+            signupErrorMessage = ""
         }
     }
 }

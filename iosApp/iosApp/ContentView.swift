@@ -12,6 +12,8 @@ struct ContentView: View {
     var onLogout: () -> Void = {}
     @State private var bannerData: InAppBannerData? = nil
     @State private var selectedTabTag = 0
+    @StateObject private var legalManager = LegalDocumentsManager.shared
+    @State private var showLegalReviewSheet = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -66,6 +68,15 @@ struct ContentView: View {
                 }
             }
 
+            if let pending = legalManager.pendingUpdates, pending.hasUpdates {
+                LegalUpdateBannerView(
+                    pendingUpdates: pending,
+                    themeColor: person.themeColor,
+                    onReview: { showLegalReviewSheet = true }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if let banner = bannerData {
                 SubtleInAppBannerView(
                     data: banner,
@@ -92,6 +103,33 @@ struct ContentView: View {
         }
         .onChange(of: person.theme) {
             UITabBar.appearance().tintColor = UIColor(person.themeColor)
+        }
+        .task(id: person.id) {
+            await legalManager.checkForUpdates(userId: person.id, userHasAcceptedExistingTos: person.tos)
+        }
+        .sheet(isPresented: $showLegalReviewSheet) {
+            if let pending = legalManager.pendingUpdates, pending.hasUpdates {
+                LegalPolicyReviewSheet(
+                    pendingUpdates: pending,
+                    themeColor: person.themeColor,
+                    onAgree: {
+                        legalManager.accept(
+                            userId: person.id,
+                            tosDocument: pending.tosDocument,
+                            privacyDocument: pending.privacyDocument
+                        )
+                    },
+                    onDeny: {
+                        legalManager.clearPendingUpdates()
+                        Task {
+                            await logout()
+                            await MainActor.run {
+                                onLogout()
+                            }
+                        }
+                    }
+                )
+            }
         }
     }
 

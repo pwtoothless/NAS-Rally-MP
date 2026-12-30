@@ -185,6 +185,10 @@ struct TOSView: View {
     var onAccept: (() -> Void)? = nil
 
     @State private var showDeclineAlert = false
+    @State private var showPrivacySheet = false
+    @State private var tosDocument: LegalDocument? = nil
+    @State private var privacyDocument: LegalDocument? = nil
+    @State private var isLoadingTos = true
 
     var body: some View {
         VStack {
@@ -193,24 +197,33 @@ struct TOSView: View {
                 .bold()
                 .padding(.top, 10)
 
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 20) {
-                    Text("""
-                         Welcome to the NAS-Rally App. By using this application, you confirm that you are at least 16 years old and agree to comply with these Terms of Service and our Privacy Policy. If you do not agree to these terms, please do not use the app.
-                         \n\n1. Zero-Tolerance Code of Conduct & UGC Policy\nNAS Rally maintains zero tolerance for objectionable content or abusive users. Harassment, hate speech, threats, discrimination, sexually explicit content, spam, or abusive behavior in chats or profiles will not be tolerated. Users can report offending messages or users and block abusive users immediately in-app. Administrators may remove content and suspend or terminate violating accounts without prior notice. Report abuse directly to \(LegalLinks.supportEmail).
-                         \n\nRespect the Road: Users must treat all roads, trails, and physical environments with respect. Do not engage in activities that cause unnecessary damage to public or private property, local infrastructure, or the natural environment.
-                         \n\n2. Compliance with Laws and Regulations\nYour safety and the safety of the public are paramount. When using the NAS-Rally App or participating in any associated activities:\n\nFollow the Law: You agree to strictly adhere to all applicable local, state, and federal laws, regulations, and ordinances.\n\nTraffic and Safety Rules: You are solely responsible for obeying all traffic laws, speed limits, and road signs. The NAS-Rally App is not an excuse to drive recklessly, unlawfully, or dangerously.
-                         \n\n3. Assumption of Risk and Liability\nUsing the NAS-Rally App and participating in driving or rally activities carries inherent risks.\n\nPersonal Responsibility: You assume all risks associated with your use of the app and your actions on the road.\n\nDisclaimer: The developers, administrators, and affiliates of the NAS-Rally App are not liable for any property damage, personal injury, traffic violations, legal consequences, or loss of life that may occur while using the app or participating in related events.
-                         \n\n4. Account Termination\nAdministrators reserve the right to suspend or terminate any user account at any time, without prior notice, if a user violates these Terms of Service, acts dangerously on the road, or creates a toxic environment for other members.
-                         \n\n5. Modifications to Terms\nWe reserve the right to update or modify these Terms of Service at any time. Continued use of the NAS-Rally App constitutes your acceptance of the revised terms.
-                         """)
+            if isLoadingTos {
+                Spacer()
+                ProgressView("Loading Terms of Service...")
+                Spacer()
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(
+                        LegalDocumentsManager.formatMarkdownForDisplay(
+                            tosDocument?.markdown ?? LegalDocumentsManager.defaultTermsMarkdown
+                        )
+                    )
+                    .font(.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
                 }
-                .padding(.horizontal, 8)
             }
 
-            Link("Read Privacy Policy", destination: LegalLinks.privacyPolicyURL)
+            HStack(spacing: 16) {
+                Button("Read Privacy Policy") {
+                    showPrivacySheet = true
+                }
                 .font(.subheadline)
-                .padding(.top, 6)
+
+                Link("Web Link", destination: LegalLinks.privacyPolicyURL)
+                    .font(.subheadline)
+            }
+            .padding(.top, 6)
 
             HStack {
                 Button("Decline") {
@@ -222,17 +235,34 @@ struct TOSView: View {
 
                 Button("Accept") {
                     person.tos = true
+                    LegalDocumentsManager.shared.accept(
+                        userId: person.id,
+                        tosDocument: tosDocument,
+                        privacyDocument: privacyDocument
+                    )
                     Task {
                         await updateTOS(personID: person.id, tos: true)
                     }
                     onAccept?()
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(isLoadingTos)
             }
             .padding(.top, 12)
         }
         .padding()
         .navigationBarBackButtonHidden(true)
+        .task {
+            async let tosTask = LegalDocumentsManager.shared.fetchDocument(type: .termsOfService)
+            async let privacyTask = LegalDocumentsManager.shared.fetchDocument(type: .privacyPolicy)
+            let (tos, privacy) = await (tosTask, privacyTask)
+            self.tosDocument = tos
+            self.privacyDocument = privacy
+            self.isLoadingTos = false
+        }
+        .sheet(isPresented: $showPrivacySheet) {
+            LegalDocumentViewerSheet(documentType: .privacyPolicy)
+        }
         .alert("Terms of Service Required", isPresented: $showDeclineAlert) {
             Button("OK", role: .cancel) { }
         } message: {

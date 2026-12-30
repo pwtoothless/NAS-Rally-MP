@@ -27,13 +27,7 @@ struct RalliesView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                if person.isTestUser {
-                    ContentUnavailableView(
-                        "Test User",
-                        systemImage: "person.crop.circle.badge.checkmark",
-                        description: Text("Rallies are unavailable while using the local test profile.")
-                    )
-                } else if isLoading && allRallies.isEmpty {
+                if isLoading && allRallies.isEmpty {
                     VStack(spacing: 12) {
                         ProgressView()
                         Text("Loading rallies...")
@@ -104,8 +98,6 @@ struct RalliesView: View {
     }
 
     private func fetchAllRallies() async {
-        guard !person.isTestUser else { return }
-
         isLoading = true
         do {
             let rows: [DatabaseRally] = try await supabase.from("rallies")

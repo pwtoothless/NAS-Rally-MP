@@ -76,7 +76,7 @@ fun HomeView(person: PersonInfo) {
     val isAndroid = remember { getPlatform().name.startsWith("Android") }
 
     suspend fun loadSummary(forceRefresh: Boolean) {
-        if (person.isTestUser || !person.aiSummariesEnabled) return
+        if (!person.aiSummariesEnabled) return
 
         val lastFetchKey = "aiSummaryLastFetch_${person.id}"
         val summaryKey = "aiSummaryText_${person.id}"
@@ -135,9 +135,7 @@ fun HomeView(person: PersonInfo) {
     }
 
     LaunchedEffect(person.id) {
-        if (!person.isTestUser) {
-            profileImageUrl = getProfileImageURL(person.id)
-        }
+        profileImageUrl = getProfileImageURL(person.id)
         loadSummary(forceRefresh = false)
     }
 

@@ -33,25 +33,7 @@ data class PersonInfo(
     @SerialName("car_model") val carModel: String = "",
     @SerialName("phone_number") val phoneNumber: String = "",
     @SerialName("ai_summaries_enabled") val aiSummariesEnabled: Boolean = true
-) {
-    companion object {
-        const val TEST_USER_ID = "54455354-5553-4552-0000-000000000001"
-        val testUser = PersonInfo(
-            id = TEST_USER_ID,
-            name = "Test User",
-            theme = "Auto",
-            bio = "Local development profile",
-            ralliesJoined = 0,
-            rallieNames = emptyList(),
-            privligeLevel = "User",
-            tos = true,
-            instaHandle = "",
-            carModel = "",
-            phoneNumber = ""
-        )
-    }
-    val isTestUser: Boolean get() = id == TEST_USER_ID
-}
+)
 
 /**
  * Supabase `profiles` table row mapping data structure.

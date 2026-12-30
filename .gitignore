@@ -32,5 +32,23 @@ Secrets.xcconfig
 .env
 .env.*
 
-# Supabase Data
+# Supabase Data & SQL scripts
 supabase/*
+*.sql
+**/*.sql
+
+# Logs, caches, and OS/editor temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+Thumbs.db
+.kotlin/
+kotlin-js-store/
+.vscode/
+.fleet/
+dist/
+coverage/
+*.orig
+*.rej

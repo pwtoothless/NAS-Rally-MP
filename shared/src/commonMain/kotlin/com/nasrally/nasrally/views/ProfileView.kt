@@ -140,7 +140,7 @@ fun ProfileView(
                         editMode = true
                     }
                 },
-                enabled = !isSaving && !person.isTestUser
+                enabled = !isSaving
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp))
@@ -186,21 +186,19 @@ fun ProfileView(
                 )
             }
 
-            if (!person.isTestUser) {
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { pickPhoto() },
-                    enabled = !isUploadingPhoto
-                ) {
-                    if (isUploadingPhoto) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Uploading...")
-                    } else {
-                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Change Photo")
-                    }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { pickPhoto() },
+                enabled = !isUploadingPhoto
+            ) {
+                if (isUploadingPhoto) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Uploading...")
+                } else {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Change Photo")
                 }
             }
 

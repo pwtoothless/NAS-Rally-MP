@@ -326,7 +326,7 @@ suspend fun adminResetUserPassword(targetUserId: String, requestedPassword: Stri
  * @param userId Target user ID to delete.
  */
 suspend fun deleteUserAccount(userId: String) {
-    if (userId.isBlank() || userId == PersonInfo.TEST_USER_ID) return
+    if (userId.isBlank()) return
     val upperId = userId.uppercase()
 
     // Best-effort client storage cleanup before RPC deletes auth
@@ -376,7 +376,6 @@ data class SupabaseThemeUpdateRow(
  * Updates user theme preference in database.
  */
 suspend fun updateTheme(userId: String, theme: String) {
-    if (userId == PersonInfo.TEST_USER_ID) return
     try {
         supabase.from("profiles")
             .update(SupabaseThemeUpdateRow(theme = theme)) {
@@ -399,7 +398,6 @@ data class SupabaseTOSUpdateRow(
  * Updates Terms of Service acceptance state in database.
  */
 suspend fun updateTOS(userId: String, tos: Boolean) {
-    if (userId == PersonInfo.TEST_USER_ID) return
     try {
         supabase.from("profiles")
             .update(SupabaseTOSUpdateRow(tos = tos)) {
@@ -416,7 +414,6 @@ suspend fun updateTOS(userId: String, tos: Boolean) {
  * Updates profile detail fields in database.
  */
 suspend fun updateProfile(person: PersonInfo) {
-    if (person.isTestUser) return
     if (ProfanityFilter.containsObjectionableContent(person.name) ||
         ProfanityFilter.containsObjectionableContent(person.bio) ||
         ProfanityFilter.containsObjectionableContent(person.instaHandle) ||
@@ -449,7 +446,6 @@ data class SupabaseAISummariesUpdateRow(
  * Persists user preference for OpenRouter AI notification summaries.
  */
 suspend fun updateAISummariesEnabled(userId: String, enabled: Boolean) {
-    if (userId == PersonInfo.TEST_USER_ID) return
     try {
         supabase.from("profiles")
             .update(SupabaseAISummariesUpdateRow(aiSummariesEnabled = enabled)) {
@@ -465,8 +461,8 @@ suspend fun updateAISummariesEnabled(userId: String, enabled: Boolean) {
  * and invalidates local caches.
  */
 suspend fun uploadProfileImage(userId: String, bytes: ByteArray): Result<Unit> {
-    if (userId.isBlank() || userId == PersonInfo.TEST_USER_ID) {
-        return Result.failure(IllegalStateException("Test user cannot upload profile images."))
+    if (userId.isBlank()) {
+        return Result.failure(IllegalStateException("Cannot upload profile image for an empty user ID."))
     }
     return try {
         val path = "${userId.toUpperCasePreservingASCIIRules()}/images/profile.jpg"
@@ -799,7 +795,7 @@ suspend fun fetchRallyAttendeeCount(rallyId: String): Int {
  * Fetches rally IDs for which [userId] has a pending join request.
  */
 suspend fun fetchPendingRallyRequestIds(userId: String): Set<String> {
-    if (userId.isBlank() || userId == PersonInfo.TEST_USER_ID) return emptySet()
+    if (userId.isBlank()) return emptySet()
     return try {
         supabase.from("rally_requests")
             .select {
@@ -817,7 +813,7 @@ suspend fun fetchPendingRallyRequestIds(userId: String): Set<String> {
 // MARK: - UGC Moderation (Block & Report)
 
 suspend fun fetchBlockedUserIds(userId: String): Set<String> {
-    if (userId.isBlank() || userId == PersonInfo.TEST_USER_ID) return emptySet()
+    if (userId.isBlank()) return emptySet()
     return try {
         supabase.from("blocked_users")
             .select {
@@ -849,7 +845,7 @@ suspend fun fetchBlockedProfiles(userId: String): List<PersonInfo> {
 }
 
 suspend fun blockUser(blockerId: String, blockedId: String): Result<Unit> {
-    if (blockerId.isBlank() || blockedId.isBlank() || blockerId == PersonInfo.TEST_USER_ID) {
+    if (blockerId.isBlank() || blockedId.isBlank()) {
         return Result.failure(IllegalStateException("Cannot block user."))
     }
     return try {
@@ -864,7 +860,7 @@ suspend fun blockUser(blockerId: String, blockedId: String): Result<Unit> {
 }
 
 suspend fun unblockUser(blockerId: String, blockedId: String): Result<Unit> {
-    if (blockerId.isBlank() || blockedId.isBlank() || blockerId == PersonInfo.TEST_USER_ID) {
+    if (blockerId.isBlank() || blockedId.isBlank()) {
         return Result.failure(IllegalStateException("Cannot unblock user."))
     }
     return try {
@@ -882,9 +878,6 @@ suspend fun unblockUser(blockerId: String, blockedId: String): Result<Unit> {
 }
 
 suspend fun submitReport(report: ReportInsertRow): Result<Unit> {
-    if (report.reporterId == PersonInfo.TEST_USER_ID) {
-        return Result.failure(IllegalStateException("Test user cannot submit reports."))
-    }
     return try {
         supabase.from("reports").insert(report)
         Result.success(Unit)

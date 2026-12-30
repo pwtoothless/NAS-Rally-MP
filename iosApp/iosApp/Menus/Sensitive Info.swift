@@ -83,13 +83,6 @@ struct IDView: View {
     
     var body: some View {
         ZStack {
-            if person.isTestUser {
-                ContentUnavailableView(
-                    "Test User",
-                    systemImage: "person.text.rectangle",
-                    description: Text("ID verification is unavailable while using the local test profile.")
-                )
-            } else {
             ScrollView {
                 VStack(spacing: 28) {
                     HStack {
@@ -196,7 +189,6 @@ struct IDView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationBarBackButtonHidden(isOnboarding)
             }
-            }
             
             if showToast {
                 VStack {
@@ -229,7 +221,7 @@ struct IDView: View {
     }
     
     private func uploadAndSaveID() {
-        guard !person.isTestUser, let image = selectedImage else { return }
+        guard let image = selectedImage else { return }
         
         isUploading = true
         isError = false

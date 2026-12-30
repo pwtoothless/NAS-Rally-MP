@@ -10,8 +10,8 @@ This document details every code, configuration, policy, UX, and architectural c
 
 | Area | Current Status | Risk Level |
 | :--- | :--- | :--- |
-| **Apple App Store Readiness** | Multiple hard blockers (NSFW easter egg in `Admin.swift`, broken iOS logout/account-deletion navigation, 1024×1024 app icon alpha channel, missing `aps-environment` push entitlement, missing `PrivacyInfo.xcprivacy`, missing UGC report/block moderation, missing in-app Privacy Policy link, unused/beta Firebase SDKs, exposed `Test User` button). | **CRITICAL (Guaranteed Rejection as-is)** |
-| **Google Play Store Readiness** | Multiple blockers & functional failures (background FCM notifications never build/display a system notification, `isAppInForeground` never updates on lifecycle events, missing UGC report/block moderation, missing in-app Privacy Policy link, edge-to-edge UI overlaps status/nav bars on auth/onboarding, low-res thumbnail camera for ID capture, `release` minification/signing unconfigured, exposed `Test User` button). | **CRITICAL (High Rejection / Broken Core Flows)** |
+| **Apple App Store Readiness** | Multiple hard blockers (NSFW easter egg in `Admin.swift`, broken iOS logout/account-deletion navigation, 1024×1024 app icon alpha channel, missing `aps-environment` push entitlement, missing `PrivacyInfo.xcprivacy`, missing UGC report/block moderation, missing in-app Privacy Policy link, unused/beta Firebase SDKs). | **CRITICAL (Guaranteed Rejection as-is)** |
+| **Google Play Store Readiness** | Multiple blockers & functional failures (background FCM notifications never build/display a system notification, `isAppInForeground` never updates on lifecycle events, missing UGC report/block moderation, missing in-app Privacy Policy link, edge-to-edge UI overlaps status/nav bars on auth/onboarding, low-res thumbnail camera for ID capture, `release` minification/signing unconfigured). | **CRITICAL (High Rejection / Broken Core Flows)** |
 | **Privacy & Legal Compliance** | `privacy-policy.md` contains inaccurate generated boilerplate (claims location tracking, SMS marketing, cookies/web beacons) and is not linked in the app; `Models.kt`/`Objects.swift` contain unused raw credit card/CVV models (`sensitiveInfo`). | **HIGH** |
 | **Cross-Platform Feature Parity** | Core flows exist on all targets, but significant parity gaps remain (no profile photo upload on any platform, no AI summary/calendar export/attendee count/in-app banner on Web/Desktop, no rally logo upload or date picker or delete confirmation in KMP `AdminView.kt`, `ActiveChatTracker` never wired on iOS or Web, `Admin` users cannot navigate inside iOS `SettingsView`). | **HIGH** |
 
@@ -47,19 +47,14 @@ This document details every code, configuration, policy, UX, and architectural c
    - **Why it blocks:** Storing raw credit card numbers (`ccn`), CVV (`cvv`), and expiration dates (`exp`) in a database table violates PCI-DSS and triggers immediate security/financial compliance rejection.
    - **Required changes:** Delete `SensitiveInfoRow`, `loadSensitiveInfo`, `saveSensitiveInfo`, and drop the `sensitiveInfo` table in Supabase. If payments for `event_cost` are added later, use a PCI-compliant processor (Stripe / Apple Pay / Google Play Billing as applicable to physical events).
 
-4. **Hide or Remove the `"Test User"` Bypass Button in Release Builds**
-   - **Files:** `iosApp/iosApp/Menus/Login-Signup.swift` (line 68), `shared/src/commonMain/kotlin/com/nasrally/nasrally/views/AuthView.kt` (line 214), `shared/src/commonMain/kotlin/com/nasrally/nasrally/web/WebAppView.kt` (line 440).
-   - **Why it blocks:** Visible debug/bypass login buttons (`"Test User"`) fail Apple Guideline 2.1/2.2 (App Completeness / unfinished or beta UI) and confuse reviewers (especially since rallies, chat, and AI summary are disabled for `Test User`).
-   - **Required changes:** Wrap the `"Test User"` button in `#if DEBUG` on iOS and a build-config debug flag on KMP/Android, and provide dedicated **demo reviewer credentials** (email + password) in App Store Connect and Google Play Console review notes.
-
-5. **Fix `deleteUserAccount` Fallback Typo & Ensure Complete Account Deletion Compliance (Guideline 5.1.1(v))**
+4. **Fix `deleteUserAccount` Fallback Typo & Ensure Complete Account Deletion Compliance (Guideline 5.1.1(v))**
    - **Files:** `shared/src/commonMain/kotlin/com/nasrally/nasrally/SupabaseClient.kt` (line 240), `iosApp/iosApp/Background Stuff/Supabase.swift` (line 39).
    - **Bugs found:**
      - Both fallback updates write `"privligeLevel"` instead of the actual DB column `"privilege_level"`.
      - Neither client deletes user storage objects (`Profile Pictures/<ID>/images/profile.jpg`, `User-IDs/<ID>/userid.png`), `device_tokens` rows, or local caches (`UserDefaults` / `LocalCache` / `LocalDiskCache`) when deleting an account.
      - Apple Guideline 5.1.1(v) scrutinizes apps that say "profile record will be retained" while only deleting auth credentials. Verify what legal retention is truly required (e.g., retain only `signed_waivers` / legal audit proof if required by law, while **scrubbing/deleting** PII in `profiles`, `User-IDs`, `Profile Pictures`, `device_tokens`, `rally_requests`, and `group_members` inside `delete_user_account` RPC).
 
-6. **Verify Server-Side Row-Level Security (RLS) in Supabase**
+5. **Verify Server-Side Row-Level Security (RLS) in Supabase**
    - Currently, admin privilege checks (`person.privligeLevel == "Admin"`) and ID document access (`getCachedUserIDImageData`) are gated in client code. Ensure Supabase RLS policies strictly enforce:
      - Only `privilege_level = 'Admin'` can read other users' `User-IDs` storage objects, update `privilege_level`, insert/update/delete `rallies`, `groups`, `waivers`, or call `delete_user_account` on another user.
      - Users can only read/write their own `device_tokens`, `rally_requests`, `signed_waivers`, and messages in groups they belong to (`group_members`).
@@ -73,7 +68,7 @@ This document details every code, configuration, policy, UX, and architectural c
    - **Action:** Delete `penisChance`, `eggplantEmoji`, and the conditional `Text` completely.
 
 2. **Fix Broken Logout & Account Deletion UI State Transition (`iOSApp.swift`, `ContentView.swift`, `Settings.swift`)**
-   - **Exact bug:** `iOSApp` holds `@State private var personInfo: PersonInfo? = nil` and passes a non-optional `Binding<PersonInfo>` to `ContentView`. In `Settings.swift`, `logout(person:)` calls `supabase.auth.signOut()` asynchronously (and returns early for `person.isTestUser`), **never resetting `personInfo = nil`**. As a result, tapping **Logout** or **Delete Account** leaves the user trapped inside `ContentView` with no transition back to `LoginView`!
+   - **Exact bug:** `iOSApp` holds `@State private var personInfo: PersonInfo? = nil` and passes a non-optional `Binding<PersonInfo>` to `ContentView`. In `Settings.swift`, `logout(person:)` calls `supabase.auth.signOut()` asynchronously, **never resetting `personInfo = nil`**. As a result, tapping **Logout** or **Delete Account** leaves the user trapped inside `ContentView` with no transition back to `LoginView`!
    - **Action:** Pass an `onLogout: () -> Void` closure (or optional `Binding<PersonInfo?>`) from `iOSApp` -> `ContentView` -> `SettingsView` so both Logout and Delete Account await `deleteUserAccount` / `signOut()`, clear local caches (`UserDefaults`, `CacheManager`, `MemoryImageCache`), and set `personInfo = nil` on `@MainActor`.
 
 3. **Remove Alpha Channel from 1024×1024 App Icon (`iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/`)**
@@ -172,8 +167,8 @@ This document details every code, configuration, policy, UX, and architectural c
 | **In-App Notification Banner** | Yes (threshold 10 msgs) | Yes (threshold 10 msgs) | **Missing** in `WebContentView` | **Missing** in `WebContentView` |
 | **Out-of-App Push Notifications** | Partial (missing `aps-environment` entitlement) | **Broken** (`onMessageReceived` doesn't build notification; `isAppInForeground` never updates) | N/A (or desktop/web notifications missing) | N/A (or Web Push missing) |
 | **UGC Report / Block / Moderation** | **Missing** | **Missing** | **Missing** | **Missing** |
-| **Digital Waivers (`Pending` / `Signed`)** | Yes (tab typo `"Wavers"`, pull-to-refresh) | Yes (tab typo `"Wavers"`, no `isTestUser` guard, no refresh) | Yes (no `isTestUser` guard, no refresh) | Yes (no `isTestUser` guard, no refresh) |
-| **ID Verification Upload** | Yes (camera + library, no `isTestUser` guard) | Partial (camera uses thumbnail `TakePicturePreview`) | Partial ("Take Photo" opens file picker; no `isTestUser` guard) | Partial (slow CSV byte string in Wasm; no `isTestUser` guard) |
+| **Digital Waivers (`Pending` / `Signed`)** | Yes (tab typo `"Wavers"`, pull-to-refresh) | Yes (tab typo `"Wavers"`, no refresh) | Yes (no refresh) | Yes (no refresh) |
+| **ID Verification Upload** | Yes (camera + library) | Partial (camera uses thumbnail `TakePicturePreview`) | Partial ("Take Photo" opens file picker) | Partial (slow CSV byte string in Wasm) |
 | **Theme Selector (`Auto`/`Blue`/`Red`)** | Yes | Yes | Yes (sidebar dropdown) | Yes (sidebar dropdown) |
 | **Logout & Account Deletion** | **Broken** (doesn't return to `LoginView`) | Works (fallback column typo `privligeLevel`) | Works (fallback column typo; dangerous unlabeled icon next to Logout) | Works (fallback column typo; dangerous unlabeled icon next to Logout) |
 | **Admin: Users & ID Inspection** | Yes (unrotated ID, **has NSFW easter egg**) | Yes (**rotates ID 90° unnecessarily**) | Yes (**rotates ID 90° unnecessarily**) | Yes (**rotates ID 90° unnecessarily**) |
@@ -187,11 +182,6 @@ This document details every code, configuration, policy, UX, and architectural c
 ### 4.1 Authentication & Onboarding
 - [ ] **Add "Forgot Password" flow** across `Login-Signup.swift`, `AuthView.kt`, and `WebAppView.kt` (`WebLoginForm`) using Supabase `resetPasswordForEmail` + deep-link / OTP handling.
 - [ ] **Handle email confirmation states on Signup:** In `Supabase.swift` (`signup`) and `SupabaseClient.kt` (`signup`), handle the case where `signUp` succeeds with email confirmation enabled (user created, session null) and show a clear `"Check your email to confirm your account"` message instead of failing with `"user session is null"`.
-- [ ] **Fix `Test User` missing guards:** Add `isTestUser` early-return / empty-state guards to:
-  - `WaversView.kt` (`WaversView` + `WebWaiversView`) and `Wavers.swift` (`WaversView`)
-  - `AdminView.kt` (`AdminView`)
-  - `Chat.swift` (`ChatView.fetchJoinedRallies`) and `WebChatView` (`WebAppView.kt`)
-  - `IDView.kt` and `Sensitive Info.swift` (`IDView.uploadAndSaveID`)
 - [ ] **Standardize `AuthError` user-friendly messages** across KMP (`SupabaseClient.kt`) and iOS (`Supabase.swift`) instead of exposing raw technical exceptions to end users.
 - [ ] **Onboarding input validation & optional indicators:** Mark optional fields (`Instagram Handle`, `Car Model`, `Bio`, `Phone Number`) clearly on `OnboardingView` (`Onboarding.swift` & `OnboardingViews.kt`) and validate `First Name` / `Last Name` if required.
 
@@ -270,7 +260,7 @@ This document details every code, configuration, policy, UX, and architectural c
 ## 5. Pre-Submission Store Checklists
 
 ### 5.1 Apple App Store Connect Checklist
-- [ ] Clean build in Release configuration with **no** `Test User` button, **no** `eggplantEmoji`, and **no** unused/beta Firebase frameworks.
+- [ ] Clean build in Release configuration with **no** `eggplantEmoji` and **no** unused/beta Firebase frameworks.
 - [ ] Verified opaque 1024×1024 App Icon (`hasAlpha: no`).
 - [ ] `aps-environment` entitlement enabled + APNs Auth Key (`.p8`) configured in Firebase Console.
 - [ ] `PrivacyInfo.xcprivacy` included in bundle and `ITSAppUsesNonExemptEncryption = NO` set in `Info.plist`.

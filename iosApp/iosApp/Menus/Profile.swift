@@ -28,17 +28,15 @@ struct ProfileView: View {
                         .font(.title2)
                         .bold()
                     Spacer()
-                    if !person.isTestUser {
-                        Button(editMode ? (isSaving ? "Saving..." : "Save") : "Edit") {
-                            if editMode {
-                                saveProfileChanges()
-                            } else {
-                                statusMessage = nil
-                                editMode = true
-                            }
+                    Button(editMode ? (isSaving ? "Saving..." : "Save") : "Edit") {
+                        if editMode {
+                            saveProfileChanges()
+                        } else {
+                            statusMessage = nil
+                            editMode = true
                         }
-                        .disabled(isSaving)
                     }
+                    .disabled(isSaving)
                 }
                 .padding()
 
@@ -56,37 +54,35 @@ struct ProfileView: View {
                             .frame(width: 100, height: 100)
                     }
 
-                    if !person.isTestUser {
-                        PhotosPicker(selection: $imageSelection, matching: .images) {
-                            Label(isUploadingPhoto ? "Uploading..." : "Change Photo", systemImage: "camera.fill")
-                                .font(.subheadline)
-                                .bold()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isUploadingPhoto)
-                        .onChange(of: imageSelection) { _, newItem in
-                            guard let newItem else { return }
-                            isUploadingPhoto = true
-                            statusMessage = nil
-                            Task {
-                                do {
-                                    if let data = try await newItem.loadTransferable(type: Data.self),
-                                       let uiImg = UIImage(data: data),
-                                       let compressed = uiImg.resizedAndCompressedJPEGData() {
-                                        try await uploadProfileImage(for: person.id, data: compressed)
-                                        await MainActor.run {
-                                            self.profileImageData = compressed
-                                            self.statusMessage = "Profile photo updated!"
-                                        }
-                                    }
-                                } catch {
+                    PhotosPicker(selection: $imageSelection, matching: .images) {
+                        Label(isUploadingPhoto ? "Uploading..." : "Change Photo", systemImage: "camera.fill")
+                            .font(.subheadline)
+                            .bold()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isUploadingPhoto)
+                    .onChange(of: imageSelection) { _, newItem in
+                        guard let newItem else { return }
+                        isUploadingPhoto = true
+                        statusMessage = nil
+                        Task {
+                            do {
+                                if let data = try await newItem.loadTransferable(type: Data.self),
+                                   let uiImg = UIImage(data: data),
+                                   let compressed = uiImg.resizedAndCompressedJPEGData() {
+                                    try await uploadProfileImage(for: person.id, data: compressed)
                                     await MainActor.run {
-                                        self.statusMessage = "Failed to upload photo: \(error.localizedDescription)"
+                                        self.profileImageData = compressed
+                                        self.statusMessage = "Profile photo updated!"
                                     }
                                 }
+                            } catch {
                                 await MainActor.run {
-                                    self.isUploadingPhoto = false
+                                    self.statusMessage = "Failed to upload photo: \(error.localizedDescription)"
                                 }
+                            }
+                            await MainActor.run {
+                                self.isUploadingPhoto = false
                             }
                         }
                     }
@@ -145,7 +141,6 @@ struct ProfileView: View {
             syncInputs()
         }
         .task {
-            guard !person.isTestUser else { return }
             self.profileImageData = await getCachedProfileImageData(for: person.id)
         }
     }

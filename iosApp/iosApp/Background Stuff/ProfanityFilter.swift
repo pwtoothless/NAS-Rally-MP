@@ -7,10 +7,19 @@ import Foundation
 import UIKit
 
 enum LegalLinks {
-    static let privacyPolicyURL = URL(string: "https://web-nas-rally.mayflower-paradise.us/privacy-policy")!
+    static let privacyPolicyURL = URL(string: "https://web-nas-rally.mayflower-paradise.us/privacy")!
     static let termsOfServiceURL = URL(string: "https://web-nas-rally.mayflower-paradise.us/terms")!
     static let accountDeletionURL = URL(string: "https://web-nas-rally.mayflower-paradise.us/delete-account")!
     static let supportEmail = "info@nasrally.com"
+
+    /// Public read-only Supabase Storage bucket hosting `privacy-policy.md` and `terms_of_service.md`.
+    static let legalBucketName = "legal"
+    static let privacyPolicyMarkdownURL = URL(
+        string: "https://api-nas-rally.mayflower-paradise.us/storage/v1/object/public/\(legalBucketName)/privacy-policy.md"
+    )!
+    static let termsOfServiceMarkdownURL = URL(
+        string: "https://api-nas-rally.mayflower-paradise.us/storage/v1/object/public/\(legalBucketName)/terms_of_service.md"
+    )!
 }
 
 enum ProfanityFilter {

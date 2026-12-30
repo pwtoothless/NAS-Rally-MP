@@ -6,7 +6,7 @@ NASRally is a cross-platform automotive rally community and event-management app
 
 ## Key Features
 
-- **Authentication & Onboarding**: Email/password sign-in and sign-up backed by Supabase Auth, a local offline **Test User** preview mode, mandatory Terms of Service acceptance, profile setup (name, phone, Instagram handle, car model, bio), and optional government ID upload.
+- **Authentication & Onboarding**: Email/password sign-in and sign-up backed by Supabase Auth, mandatory Terms of Service acceptance, profile setup (name, phone, Instagram handle, car model, bio), and optional government ID upload.
 - **Home Dashboard & AI Notification Summary**: Personalized welcome card and an AI-generated summary of recent notifications powered by the Supabase `ai-summarization` Edge Function with client-side caching and rate-limited refresh.
 - **Rallies Directory & Calendar Export**: Browse rally events, view event dates, cost, descriptions, and live attendee counts, submit join requests for admin approval, and export events to the native device calendar (Android `CalendarContract`, iOS `EventKit` / `.ics`, Desktop `.ics` launch, Web `.ics` download).
 - **Real-Time Group Chat**: Event-scoped group channels powered by Supabase Realtime (`messages` and `read_receipts`), paginated history (50 messages per page), local message caching, read-receipt inspection (`readCount/totalMembers`), and sender profile quick-sheets.

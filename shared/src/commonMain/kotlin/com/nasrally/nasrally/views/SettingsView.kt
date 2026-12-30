@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nasrally.nasrally.LegalDocumentType
 import com.nasrally.nasrally.LegalLinks
 import com.nasrally.nasrally.PersonInfo
 import com.nasrally.nasrally.changePassword
@@ -95,6 +96,7 @@ fun SettingsView(
     var showBlockedUsersDialog by remember { mutableStateOf(false) }
     var showSelfDeleteConfirmStep1 by remember { mutableStateOf(false) }
     var showSelfDeleteConfirmStep2 by remember { mutableStateOf(false) }
+    var viewingLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
     val themes = listOf("Auto", "Blue", "Red")
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -207,60 +209,58 @@ fun SettingsView(
                                 onClick = { subScreen = SettingsSubScreen.ID }
                             )
 
-                            if (!person.isTestUser) {
-                                HorizontalDivider()
+                            HorizontalDivider()
 
-                                SettingsRow(
-                                    icon = Icons.Default.Lock,
-                                    title = "Change Password",
-                                    onClick = { showChangePasswordDialog = true }
+                            SettingsRow(
+                                icon = Icons.Default.Lock,
+                                title = "Change Password",
+                                onClick = { showChangePasswordDialog = true }
+                            )
+
+                            HorizontalDivider()
+
+                            SettingsRow(
+                                icon = Icons.Default.Block,
+                                title = "Blocked Users",
+                                onClick = { showBlockedUsersDialog = true }
+                            )
+
+                            HorizontalDivider()
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
-
-                                HorizontalDivider()
-
-                                SettingsRow(
-                                    icon = Icons.Default.Block,
-                                    title = "Blocked Users",
-                                    onClick = { showBlockedUsersDialog = true }
-                                )
-
-                                HorizontalDivider()
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AI Summaries",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
                                     )
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "AI Summaries",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "Processed via OpenRouter",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = person.aiSummariesEnabled,
-                                        onCheckedChange = { enabled ->
-                                            val updated = person.copy(aiSummariesEnabled = enabled)
-                                            onUpdatePerson(updated)
-                                            scope.launch {
-                                                updateAISummariesEnabled(person.id, enabled)
-                                            }
-                                        }
+                                    Text(
+                                        text = "Processed via OpenRouter",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Switch(
+                                    checked = person.aiSummariesEnabled,
+                                    onCheckedChange = { enabled ->
+                                        val updated = person.copy(aiSummariesEnabled = enabled)
+                                        onUpdatePerson(updated)
+                                        scope.launch {
+                                            updateAISummariesEnabled(person.id, enabled)
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -277,13 +277,13 @@ fun SettingsView(
                             SettingsRow(
                                 icon = Icons.Default.PrivacyTip,
                                 title = "Privacy Policy",
-                                onClick = { uriHandler.openUri(LegalLinks.PRIVACY_POLICY_URL) }
+                                onClick = { viewingLegalDoc = LegalDocumentType.PRIVACY_POLICY }
                             )
                             HorizontalDivider()
                             SettingsRow(
                                 icon = Icons.Default.Description,
                                 title = "Terms of Service",
-                                onClick = { uriHandler.openUri(LegalLinks.TERMS_OF_SERVICE_URL) }
+                                onClick = { viewingLegalDoc = LegalDocumentType.TERMS_OF_SERVICE }
                             )
                         }
                     }
@@ -304,52 +304,57 @@ fun SettingsView(
                         Text("Logout", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
 
-                    if (!person.isTestUser) {
-                        Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
 
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(
+                            Text(
+                                text = "Account Deletion",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Permanently delete your account, login credentials, profile data, and uploaded photos.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = { showSelfDeleteConfirmStep1 = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .height(44.dp)
                             ) {
-                                Text(
-                                    text = "Account Deletion",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Permanently delete your account, login credentials, profile data, and uploaded photos.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Button(
-                                    onClick = { showSelfDeleteConfirmStep1 = true },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                ) {
-                                    Text("Delete Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                }
+                                Text("Delete Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    viewingLegalDoc?.let { docType ->
+        LegalDocumentViewerDialog(
+            documentType = docType,
+            onDismiss = { viewingLegalDoc = null }
+        )
     }
 
     if (showChangePasswordDialog) {

@@ -25,7 +25,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +46,6 @@ import androidx.compose.ui.unit.sp
 import com.nasrally.nasrally.AuthResult
 import com.nasrally.nasrally.LegalLinks
 import com.nasrally.nasrally.PersonInfo
-import com.nasrally.nasrally.getPlatform
 import com.nasrally.nasrally.login
 import com.nasrally.nasrally.signup
 import kotlinx.coroutines.launch
@@ -90,7 +88,6 @@ private fun LoginContent(
 
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
-    val isDebug = remember { getPlatform().isDebugBuild }
 
     Box(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
         Column(
@@ -232,19 +229,6 @@ private fun LoginContent(
                 TextButton(onClick = { uriHandler.openUri(LegalLinks.TERMS_OF_SERVICE_URL) }) {
                     Text("Terms of Service", fontSize = 12.sp)
                 }
-            }
-        }
-
-        if (isDebug) {
-            OutlinedButton(
-                onClick = {
-                    onLoginSuccess(PersonInfo.testUser)
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-            ) {
-                Text("Test User")
             }
         }
     }

@@ -32,6 +32,14 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Copy the generated static files into the Nginx HTML directory
 COPY --from=builder /app/webApp/build/dist/wasmJs/productionExecutable /usr/share/nginx/html
 
+# Copy root legal markdown files and ensure static /privacy, /privacy-policy, /terms, and /delete-account routes exist
+COPY privacy-policy.md /usr/share/nginx/html/privacy-policy.md
+COPY terms_of_service.md /usr/share/nginx/html/terms_of_service.md
+COPY webApp/src/webMain/resources/privacy-policy/index.html /usr/share/nginx/html/privacy/index.html
+COPY webApp/src/webMain/resources/privacy-policy/index.html /usr/share/nginx/html/privacy-policy/index.html
+COPY webApp/src/webMain/resources/terms/index.html /usr/share/nginx/html/terms/index.html
+COPY webApp/src/webMain/resources/delete-account/index.html /usr/share/nginx/html/delete-account/index.html
+
 # Expose port 8089
 EXPOSE 8089
 

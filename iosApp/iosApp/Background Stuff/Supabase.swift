@@ -31,7 +31,6 @@ func logout() async {
 }
 
 func deleteUserAccount(userId: UUID) async {
-    guard userId != PersonInfo.testUserID else { return }
     let upperId = userId.uuidString.uppercased()
 
     _ = try? await supabase.storage.from("Profile Pictures").remove(paths: ["\(upperId)/images/profile.jpg"])
@@ -166,7 +165,6 @@ struct SupabaseThemeUpdateRow: Encodable {
 }
 
 func updateTheme(personID: UUID, theme: String) async {
-    guard personID != PersonInfo.testUserID else { return }
     do {
         try await supabase.from("profiles")
             .update(SupabaseThemeUpdateRow(theme: theme))
@@ -182,7 +180,6 @@ struct SupabaseTOSUpdateRow: Encodable {
 }
 
 func updateTOS(personID: UUID, tos: Bool) async {
-    guard personID != PersonInfo.testUserID else { return }
     do {
         try await supabase.from("profiles")
             .update(SupabaseTOSUpdateRow(tos: tos))
@@ -334,7 +331,6 @@ private func authErrorMessage(for error: any Error, fallback: String) -> String 
 }
 
 func updateProfile(person: PersonInfo) async throws {
-    guard !person.isTestUser else { return }
     if ProfanityFilter.containsObjectionableContent(person.name) ||
         ProfanityFilter.containsObjectionableContent(person.bio) ||
         ProfanityFilter.containsObjectionableContent(person.instaHandle) ||
@@ -361,7 +357,6 @@ func updateProfile(person: PersonInfo) async throws {
 }
 
 func updateAISummariesEnabled(personID: UUID, enabled: Bool) async {
-    guard personID != PersonInfo.testUserID else { return }
     struct AISummaryToggleRow: Encodable {
         let ai_summaries_enabled: Bool
     }
@@ -372,7 +367,6 @@ func updateAISummariesEnabled(personID: UUID, enabled: Bool) async {
 }
 
 func uploadProfileImage(for userID: UUID, data: Data) async throws {
-    guard userID != PersonInfo.testUserID else { return }
     let path = "\(userID.uuidString.uppercased())/images/profile.jpg"
     try await supabase.storage
         .from("Profile Pictures")
@@ -579,7 +573,6 @@ func fetchUserWaivers(for userID: UUID) async throws -> UserWaiversResult {
 // MARK: - Rally Pending Requests & UGC Moderation Helpers
 
 func fetchPendingRallyRequestIds(for userID: UUID) async -> Set<UUID> {
-    guard userID != PersonInfo.testUserID else { return [] }
     struct ReqIdRow: Decodable {
         let rally_id: UUID
     }
@@ -592,7 +585,6 @@ func fetchPendingRallyRequestIds(for userID: UUID) async -> Set<UUID> {
 }
 
 func fetchBlockedUserIds(for userID: UUID) async -> Set<UUID> {
-    guard userID != PersonInfo.testUserID else { return [] }
     let rows: [BlockedUserRow] = (try? await supabase.from("blocked_users")
         .select()
         .eq("blocker_id", value: userID.uuidString)
@@ -613,7 +605,6 @@ func fetchBlockedProfiles(for userID: UUID) async -> [PersonInfo] {
 }
 
 func blockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
-    guard blockerId != PersonInfo.testUserID else { return false }
     do {
         try await supabase.from("blocked_users")
             .upsert(BlockedUserInsertRow(blocker_id: blockerId, blocked_id: blockedId))
@@ -626,7 +617,6 @@ func blockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
 }
 
 func unblockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
-    guard blockerId != PersonInfo.testUserID else { return false }
     do {
         try await supabase.from("blocked_users")
             .delete()
@@ -641,7 +631,6 @@ func unblockUser(blockerId: UUID, blockedId: UUID) async -> Bool {
 }
 
 func submitReport(_ report: ReportInsertRow) async -> Bool {
-    guard report.reporter_id != PersonInfo.testUserID else { return false }
     do {
         try await supabase.from("reports")
             .insert(report)

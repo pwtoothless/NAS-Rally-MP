@@ -124,13 +124,6 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalUuidApi::class)
 @Composable
 fun AdminView(person: PersonInfo) {
-    if (person.isTestUser) {
-        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text("Admin console is unavailable for Test User.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-
     var selectedTab by remember { mutableStateOf(0) } // 0=Users, 1=Rallies, 2=Roles, 3=Approvals, 4=Reports
     var users by remember { mutableStateOf<List<AdminProfile>>(emptyList()) }
     var rallies by remember { mutableStateOf<List<DatabaseRally>>(emptyList()) }
@@ -1012,10 +1005,8 @@ private fun CreateRallyDialog(
                                     }
 
                                     // 4. Add admin as participant and group member
-                                    if (!adminPerson.isTestUser) {
-                                        try { supabase.from("rally_participants").insert(RallyParticipantInsert(adminPerson.id, rallyId)) } catch (_: Exception) {}
-                                        try { supabase.from("group_members").insert(GroupMemberInsert(groupId = rallyId, userId = adminPerson.id)) } catch (_: Exception) {}
-                                    }
+                                    try { supabase.from("rally_participants").insert(RallyParticipantInsert(adminPerson.id, rallyId)) } catch (_: Exception) {}
+                                    try { supabase.from("group_members").insert(GroupMemberInsert(groupId = rallyId, userId = adminPerson.id)) } catch (_: Exception) {}
 
                                     onCreated()
                                 } catch (e: Exception) {

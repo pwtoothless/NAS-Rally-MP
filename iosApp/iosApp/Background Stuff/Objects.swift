@@ -71,31 +71,6 @@ struct PersonInfo: Identifiable {
     }
 }
 
-extension PersonInfo {
-    static let testUserID = UUID(uuid: (0x54, 0x45, 0x53, 0x54, 0x55, 0x53, 0x45, 0x52, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01))
-
-    static var testUser: PersonInfo {
-        PersonInfo(
-            id: testUserID,
-            name: "Test User",
-            theme: "Auto",
-            bio: "Local development profile",
-            ralliesJoined: 0,
-            rallieNames: [],
-            privligeLevel: "User",
-            tos: true,
-            instaHandle: "",
-            carModel: "",
-            phoneNumber: "",
-            aiSummariesEnabled: true
-        )
-    }
-
-    var isTestUser: Bool {
-        id == Self.testUserID
-    }
-}
-
 struct CalendarEvent {
     var eventName: String
     var eventDate: String

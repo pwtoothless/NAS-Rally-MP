@@ -23,13 +23,6 @@ struct ChatView: View {
 
     var body: some View {
         Group {
-            if person.isTestUser {
-                ContentUnavailableView(
-                    "Test User",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Group chat is unavailable while using the local test profile.")
-                )
-            } else {
                 GeometryReader { geometry in
                     let isPortrait = geometry.size.height > geometry.size.width
                     let sidebarWidth: CGFloat = 320
@@ -159,12 +152,10 @@ struct ChatView: View {
                         }
                     }
                 }
-            }
         }
     }
 
     private func fetchJoinedRallies(isPortrait: Bool) async {
-        guard !person.isTestUser else { return }
         isLoading = true
         defer { isLoading = false }
         do {

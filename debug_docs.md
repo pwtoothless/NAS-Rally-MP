@@ -95,7 +95,6 @@ Both KMP (`shared/.../SupabaseClient.kt`) and native iOS (`iosApp/iosApp/Backgro
 
 #### Models & Auth (`Models.kt`, `SupabaseClient.kt`)
 - `PersonInfo` & `SupabasePersonRow`: Maps DB `privilege_level` to Kotlin property `privligeLevel` (note the spelling in code).
-- `PersonInfo.TEST_USER_ID = "54455354-5553-4552-0000-000000000001"` enables offline/local UI testing via the **Test User** button on login screens (`isTestUser` skips Supabase calls in `updateTheme`, `updateTOS`, `updateProfile`, `deleteUserAccount`, `HomeView`, `RalliesView`, `ChatView`, `WebHomeView`, `WebRalliesView`, `WebChatView`).
 - `loadPersonInfo` queries `profiles`, then `rally_participants`, then `rallies` (`isIn`) to populate `ralliesJoined` and `rallieNames`. `loadPersonInfoOrCreateDefault` upserts a default `"User"` profile (`tos = false`) if missing.
 
 #### Real-Time Chat (`ChatViewModel.kt`, `views/ChatView.kt`)
@@ -167,9 +166,7 @@ Keep these exact behaviors in mind when investigating bugs across platforms:
    - `WebRalliesView` does not include the **Add to Calendar** button present in `RalliesView.kt` and `Rallies.swift`.
    - `WebAppView.kt` uses uncached `AsyncImage(url = ...)` in several places (`WebLoginForm`, `WebContentView` sidebar, `WebHomeView`, `WebRalliesView`, `WebChatView`) rather than `CachedRallyLogoImage` / `CachedProfileImage`.
    - `.github/workflows/docker-build.yml` triggers automatically on changes to `shared/**` and `Dockerfile`, so edits exclusively in `webApp/**` or `nginx.conf` require a manual `workflow_dispatch` (or updating the workflow `paths` filter).
-9. **Test User Guards**:
-   - `WaversView.kt` and `AdminView.kt` do not short-circuit on `person.isTestUser` before calling Supabase, unlike `HomeView`, `RalliesView`, and `ChatView`.
-10. **Wasm/JS CSP & Nginx Caching**:
+9. **Wasm/JS CSP & Nginx Caching**:
     - Both `webApp/src/webMain/resources/index.html` and `nginx.conf` enforce a `Content-Security-Policy` requiring `'wasm-unsafe-eval'` for Kotlin/Wasm execution and explicit `connect-src` permissions for `https://api-nas-rally.mayflower-paradise.us` and `wss://api-nas-rally.mayflower-paradise.us`. If the backend domain changes, update both `nginx.conf` and `index.html`.
 11. **Xcode `InternalImportsByDefault` & `Secrets.xcconfig`**:
     - `Config.xcconfig` enables `-enable-upcoming-feature InternalImportsByDefault` in Debug, and `project.pbxproj` sets `DEVELOPMENT_TEAM = K8LZ9X4DR7` and references `Secrets.xcconfig`. Verify `SERVICE_KEY` is defined in `Secrets.xcconfig` if iOS Supabase requests fail with an empty API key.

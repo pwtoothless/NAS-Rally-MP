@@ -73,50 +73,21 @@ fun RalliesView(person: PersonInfo) {
     var selectedRally by remember { mutableStateOf<DatabaseRally?>(null) }
 
     LaunchedEffect(person.id) {
-        if (!person.isTestUser) {
-            isLoading = true
-            try {
-                allRallies = supabase.from("rallies")
-                    .select()
-                    .decodeList<DatabaseRally>()
-                pendingRequestIds = fetchPendingRallyRequestIds(person.id)
-            } catch (e: Exception) {
-                println("Error loading rallies: ${e.message}")
-            } finally {
-                isLoading = false
-            }
+        isLoading = true
+        try {
+            allRallies = supabase.from("rallies")
+                .select()
+                .decodeList<DatabaseRally>()
+            pendingRequestIds = fetchPendingRallyRequestIds(person.id)
+        } catch (e: Exception) {
+            println("Error loading rallies: ${e.message}")
+        } finally {
+            isLoading = false
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (person.isTestUser) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                //horizontalAlignment = Alignment.CenterHorizontally,
-                //verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DirectionsCar,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = MaterialTheme.colorScheme.outline
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Test User Profile",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Rallies are unavailable while using the local test profile.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else if (isLoading && allRallies.isEmpty()) {
+        if (isLoading && allRallies.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }

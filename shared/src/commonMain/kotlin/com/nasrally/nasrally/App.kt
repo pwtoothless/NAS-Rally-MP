@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,12 +53,15 @@ import com.nasrally.nasrally.views.AdminView
 import com.nasrally.nasrally.views.AuthView
 import com.nasrally.nasrally.views.ChatView
 import com.nasrally.nasrally.views.HomeView
+import com.nasrally.nasrally.views.LegalPolicyReviewDialog
+import com.nasrally.nasrally.views.LegalUpdateBanner
 import com.nasrally.nasrally.views.OnboardingFlowContainer
 import com.nasrally.nasrally.views.RalliesView
 import com.nasrally.nasrally.views.SettingsView
 import com.nasrally.nasrally.views.WaversView
 import com.nasrally.nasrally.web.WebApp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Root multiplatform entry composable for NASRally.
@@ -141,6 +145,16 @@ fun ContentView(
     val bannerData by NotificationManager.inAppBannerState.collectAsState()
     val unreadCounts by NotificationManager.unreadCounts.collectAsState()
     val totalUnread = unreadCounts.values.sum()
+    val pendingLegalUpdates by LegalDocumentsManager.pendingUpdates.collectAsState()
+    var showLegalReviewDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(personInfo.id) {
+        LegalDocumentsManager.checkForUpdates(
+            userId = personInfo.id,
+            userHasAcceptedExistingTos = personInfo.tos
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -197,19 +211,52 @@ fun ContentView(
                 }
             }
         ) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                when (selectedTab) {
-                    0 -> HomeView(personInfo)
-                    1 -> RalliesView(personInfo)
-                    2 -> ChatView(personInfo)
-                    3 -> WaversView(personInfo)
-                    4 -> SettingsView(
-                        person = personInfo,
-                        onUpdatePerson = onUpdatePerson,
-                        onLogout = onLogout
+            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                pendingLegalUpdates?.takeIf { it.hasUpdates }?.let { updates ->
+                    LegalUpdateBanner(
+                        pendingUpdates = updates,
+                        onReviewClick = { showLegalReviewDialog = true }
                     )
-                    5 -> AdminView(personInfo)
                 }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
+                        0 -> HomeView(personInfo)
+                        1 -> RalliesView(personInfo)
+                        2 -> ChatView(personInfo)
+                        3 -> WaversView(personInfo)
+                        4 -> SettingsView(
+                            person = personInfo,
+                            onUpdatePerson = onUpdatePerson,
+                            onLogout = onLogout
+                        )
+                        5 -> AdminView(personInfo)
+                    }
+                }
+            }
+        }
+
+        if (showLegalReviewDialog) {
+            pendingLegalUpdates?.takeIf { it.hasUpdates }?.let { updates ->
+                LegalPolicyReviewDialog(
+                    pendingUpdates = updates,
+                    onAgree = {
+                        LegalDocumentsManager.acceptAll(
+                            userId = personInfo.id,
+                            tosDocument = updates.tosDocument,
+                            privacyDocument = updates.privacyDocument
+                        )
+                        showLegalReviewDialog = false
+                    },
+                    onDeny = {
+                        showLegalReviewDialog = false
+                        scope.launch {
+                            LegalDocumentsManager.clearPendingUpdates()
+                            logout()
+                            onLogout()
+                        }
+                    },
+                    onDismiss = { showLegalReviewDialog = false }
+                )
             }
         }
 

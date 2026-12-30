@@ -23,15 +23,7 @@ struct WaversView: View {
 
     var body: some View {
         NavigationStack {
-            if person.isTestUser {
-                ContentUnavailableView(
-                    "Test User",
-                    systemImage: "doc.text",
-                    description: Text("Waivers are unavailable while using the local test profile.")
-                )
-                .navigationTitle("Waivers")
-            } else {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
                     HStack {
                         Text("Waivers")
                             .font(.title2)
@@ -184,7 +176,6 @@ struct WaversView: View {
                         }
                     )
                 }
-            }
         }
     }
 
@@ -209,7 +200,6 @@ struct WaversView: View {
     }
 
     private func loadWaivers() async {
-        guard !person.isTestUser else { return }
         isLoading = true
         do {
             let result = try await fetchUserWaivers(for: person.id)

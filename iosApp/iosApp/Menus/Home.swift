@@ -134,7 +134,6 @@ struct HomeView: View {
             await loadAISummary(forceRefresh: true)
         }
         .task {
-            guard !person.isTestUser else { return }
             self.profileImageData = await getCachedProfileImageData(for: person.id)
             await loadAISummary(forceRefresh: false)
         }
@@ -143,7 +142,7 @@ struct HomeView: View {
     // MARK: - AI Summary Logic
 
     private func loadAISummary(forceRefresh: Bool) async {
-        guard !person.isTestUser && person.aiSummariesEnabled else { return }
+        guard person.aiSummariesEnabled else { return }
 
         let defaults = UserDefaults.standard
         let lastFetchKey = "aiSummaryLastFetch_\(person.id.uuidString)"
