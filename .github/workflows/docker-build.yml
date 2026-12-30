@@ -5,7 +5,11 @@ on:
   push:
     paths:
       - 'shared/**'
+      - 'webApp/**'
       - 'Dockerfile'
+      - 'nginx.conf'
+      - 'privacy-policy.md'
+      - 'terms_of_service.md'
 
 jobs:
   build-and-push:
